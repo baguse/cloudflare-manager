@@ -16,8 +16,8 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build & Release Linux Packages (.deb, .rpm, .tar.gz)
+  build-linux:
+    name: Build Linux Packages (.deb, .rpm, .tar.gz)
     runs-on: ubuntu-22.04
 
     steps:
@@ -46,21 +46,12 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Compute Release Tag & Version
+      - name: Compute Version
         id: versioning
         run: |
           RAW_VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | tr -d '"')
           VER=$(echo "$RAW_VER" | cut -d'+' -f1)
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
-          elif [[ "${{ github.ref_name }}" == "production" ]]; then
-            TAG="v${VER}-b${{ github.run_number }}"
-          else
-            TAG="v${VER}"
-          fi
-          echo "tag=${TAG}" >> $GITHUB_OUTPUT
           echo "version=${VER}" >> $GITHUB_OUTPUT
-          echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
 
       - name: Build Web Dashboard (Angular)
         run: |
@@ -92,15 +83,98 @@ jobs:
           tar -czf "build/$ARCHIVE_NAME" -C build/linux/x64/release/bundle .
           echo "Created build/$ARCHIVE_NAME"
 
-      - name: Collect Release Artifacts
-        id: collect
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            build/*.deb
+            build/*.rpm
+            build/*.tar.gz
+
+  build-macos:
+    name: Build macOS Package (.dmg)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js (for Web Dashboard)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Build Web Dashboard (Angular)
         run: |
-          mkdir -p release-artifacts
-          cp build/*.deb release-artifacts/ 2>/dev/null || true
-          cp build/*.rpm release-artifacts/ 2>/dev/null || true
-          cp build/*.tar.gz release-artifacts/ 2>/dev/null || true
-          echo "=== Release Artifacts ==="
-          ls -lh release-artifacts/
+          if [ -d "web" ] && [ -f "web/package.json" ]; then
+            cd web
+            npm ci
+            npm run build
+            cd ..
+          fi
+
+      - name: Build macOS .app and .dmg
+        run: |
+          chmod +x scripts/build_macos.sh
+          bash scripts/build_macos.sh --no-clean --skip-web
+
+      - name: Build macOS Headless Server (.tar.gz)
+        run: |
+          chmod +x scripts/build_server.sh
+          bash scripts/build_server.sh tarball
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: |
+            build/*.dmg
+            build/cloudflare-manager-server-*.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Release Tag & Version
+        id: versioning
+        run: |
+          RAW_VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | tr -d '"')
+          VER=$(echo "$RAW_VER" | cut -d'+' -f1)
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ "${{ github.ref_name }}" == "production" ]]; then
+            TAG="v${VER}-b${{ github.run_number }}"
+          else
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+          echo "version=${VER}" >> $GITHUB_OUTPUT
+          echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List Release Artifacts
+        run: ls -lh release-artifacts/
 
       - name: Publish Release Packages to GitHub
         uses: softprops/action-gh-release@v2
@@ -111,9 +185,17 @@ jobs:
           body: |
             ### 🌐 Cloudflare Manager Release ${{ steps.versioning.outputs.tag }}
 
-            Automated release build for Linux (x86_64).
+            Automated release build for **macOS (Apple Silicon)** and **Linux (x86_64)**.
 
-            #### Available Packages:
+            #### macOS:
+            - **Desktop App (`.dmg`)**: Drag `Cloudflare Manager.app` to `Applications`.
+              > Since the build is ad-hoc signed, on first launch **Right-click → Open**, or run:
+              > ```bash
+              > xattr -cr "/Applications/Cloudflare Manager.app"
+              > ```
+            - **Headless Server / CLI only**: `cloudflare-manager-server-*-darwin-arm64.tar.gz`
+
+            #### Linux:
             - **Debian / Ubuntu**: `.deb` package
               ```bash
               sudo dpkg -i cloudflare-manager_*_amd64.deb
