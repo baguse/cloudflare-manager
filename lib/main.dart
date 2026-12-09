@@ -78,24 +78,19 @@ void main(List<String> args) async {
   // GUI mode — needs Flutter engine
   WidgetsFlutterBinding.ensureInitialized();
 
-  await windowManager.ensureInitialized();
-
-  if (startHidden) {
-    await windowManager.hide();
-  }
-
-  const windowOptions = WindowOptions(
-    size: Size(1280, 720),
-    minimumSize: Size(900, 600),
-    center: true,
-    title: 'Cloudflare Manager',
-  );
-  await windowManager.waitUntilReadyToShow(windowOptions, () async {
-    if (!startHidden) {
-      await windowManager.show();
-      await windowManager.focus();
+  final window = WindowManager.instance.getCurrent();
+  if (window != null) {
+    window.title = 'Cloudflare Manager';
+    window.setSize(const Size(1280, 720).toNative(), false);
+    window.minimumSize = const Size(900, 600).toNative();
+    window.center();
+    if (startHidden) {
+      window.hide();
+    } else {
+      window.show();
+      window.focus();
     }
-  });
+  }
 
   runApp(const CloudflareManagerApp());
 }
@@ -588,7 +583,7 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
+class _DashboardScreenState extends State<DashboardScreen> {
   _AppPage _currentPage = _AppPage.dashboard;
   List<OpenPort> _openPorts = [];
   List<ActiveTunnel> _activeTunnels = [];
@@ -642,7 +637,6 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
     TrayService.instance.init();
     _checkCloudflared();
     _checkDaemonStatus();
@@ -787,13 +781,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
     _portsSearchController.dispose();
     _tunnelsSearchController.dispose();
     _inspectorSearchController.dispose();
-    windowManager.removeListener(this);
     super.dispose();
-  }
-
-  @override
-  void onWindowClose() {
-    TrayService.instance.handleWindowClose();
   }
 
   Future<void> _fetchPorts() async {

@@ -4,7 +4,7 @@ import 'app_storage.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
-class TrayService with TrayListener {
+class TrayService {
   TrayService._();
   static final instance = TrayService._();
 
@@ -13,6 +13,15 @@ class TrayService with TrayListener {
   bool _autoStart = false;
   bool _initialized = false;
   final _showWindowController = StreamController<void>.broadcast();
+
+  TrayIcon? _trayIcon;
+  Menu? _menu;
+  MenuItem? _showItem;
+  MenuItem? _quitItem;
+  ListenerId? _trayListenerId;
+  ListenerId? _showListenerId;
+  ListenerId? _quitListenerId;
+  ListenerId? _windowCloseListenerId;
 
   Stream<void> get onShowWindow => _showWindowController.stream;
   bool get closeToTray => _closeToTray;
@@ -25,9 +34,18 @@ class TrayService with TrayListener {
     _closeToTray = await _storage.read(key: 'close_to_tray') == 'true';
     _autoStart = await _storage.read(key: 'auto_start') == 'true';
 
+    final window = WindowManager.instance.getCurrent();
+    if (window != null) {
+      _windowCloseListenerId = window.addListener((event) {
+        if (event is WindowCloseRequestedEvent && _closeToTray) {
+          event.request.cancel();
+          window.hide();
+        }
+      });
+    }
+
     if (_closeToTray) {
       await _showTray();
-      await windowManager.setPreventClose(true);
     }
     if (_autoStart) {
       await _enableAutoStart();
@@ -40,10 +58,8 @@ class TrayService with TrayListener {
 
     if (value) {
       await _showTray();
-      await windowManager.setPreventClose(true);
     } else {
       await _hideTray();
-      await windowManager.setPreventClose(false);
     }
   }
 
@@ -59,46 +75,102 @@ class TrayService with TrayListener {
   }
 
   Future<void> handleWindowClose() async {
+    final window = WindowManager.instance.getCurrent();
+    if (window == null) return;
     if (_closeToTray) {
-      await windowManager.hide();
+      window.hide();
     } else {
-      await windowManager.destroy();
+      window.close();
     }
   }
 
   Future<void> showWindow() async {
-    await windowManager.show();
-    await windowManager.focus();
+    final window = WindowManager.instance.getCurrent();
+    if (window == null) return;
+    window.show();
+    window.focus();
   }
 
   Future<void> _showTray() async {
-    trayManager.addListener(this);
-
-    if (Platform.isLinux) {
-      await trayManager.setIcon('assets/tray_icon.png');
-    } else if (Platform.isMacOS) {
-      await trayManager.setIcon('assets/tray_icon.png');
+    if (_trayIcon != null) {
+      _trayIcon!.setVisible(true);
+      return;
     }
 
-    await trayManager.setContextMenu(
-      Menu(
-        items: [
-          MenuItem(label: 'Show Window', onClick: (_) => showWindow()),
-          MenuItem(label: 'Quit', onClick: (_) => _forceQuit()),
-        ],
-      ),
-    );
+    final trayIcon = TrayIcon.create();
+    if (trayIcon == null) return;
+    _trayIcon = trayIcon;
+
+    trayIcon.icon = ImageAsset.fromAsset('assets/tray_icon.png');
+    trayIcon.setTooltip('Cloudflare Manager');
+
+    final menu = Menu.create();
+    if (menu != null) {
+      _menu = menu;
+      final showItem = MenuItem.createWithLabelAndType('Show Window', MenuItemType.normal);
+      if (showItem != null) {
+        _showItem = showItem;
+        _showListenerId = showItem.addListener((event) {
+          if (event is MenuItemClickedEvent) showWindow();
+        });
+        menu.addItem(showItem);
+      }
+
+      final quitItem = MenuItem.createWithLabelAndType('Quit', MenuItemType.normal);
+      if (quitItem != null) {
+        _quitItem = quitItem;
+        _quitListenerId = quitItem.addListener((event) {
+          if (event is MenuItemClickedEvent) _forceQuit();
+        });
+        menu.addItem(quitItem);
+      }
+
+      trayIcon.setContextMenu(menu);
+      trayIcon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
+    }
+
+    _trayListenerId = trayIcon.addListener((event) {
+      if (event is TrayIconClickedEvent) {
+        showWindow();
+      }
+    });
+
+    trayIcon.setVisible(true);
   }
 
   Future<void> _hideTray() async {
-    trayManager.removeListener(this);
-    await trayManager.destroy();
+    if (_trayIcon == null) return;
+    _trayIcon!.setVisible(false);
+    if (_trayListenerId != null) {
+      _trayIcon!.removeListener(_trayListenerId!);
+      _trayListenerId = null;
+    }
+    if (_showListenerId != null && _showItem != null) {
+      _showItem!.removeListener(_showListenerId!);
+      _showListenerId = null;
+    }
+    if (_quitListenerId != null && _quitItem != null) {
+      _quitItem!.removeListener(_quitListenerId!);
+      _quitListenerId = null;
+    }
+    _trayIcon!.dispose();
+    _trayIcon = null;
+    _menu?.dispose();
+    _menu = null;
+    _showItem = null;
+    _quitItem = null;
   }
 
   Future<void> _forceQuit() async {
+    _closeToTray = false;
     await _hideTray();
-    await windowManager.setPreventClose(false);
-    await windowManager.destroy();
+    final window = WindowManager.instance.getCurrent();
+    if (_windowCloseListenerId != null && window != null) {
+      window.removeListener(_windowCloseListenerId!);
+      _windowCloseListenerId = null;
+    }
+    window?.close();
+    exit(0);
   }
 
   Future<void> _enableAutoStart() async {
@@ -173,17 +245,4 @@ X-GNOME-Autostart-enabled=true
     final file = File('$home/Library/LaunchAgents/com.cloudflare.manager.plist');
     if (await file.exists()) await file.delete();
   }
-
-  @override
-  void onTrayIconMouseDown() {
-    showWindow();
-  }
-
-  @override
-  void onTrayIconRightMouseDown() {
-    trayManager.popUpContextMenu();
-  }
-
-  @override
-  void onTrayMenuItemClick(MenuItem menuItem) {}
 }
