@@ -408,6 +408,12 @@ class HttpApiServer {
     final daemonTunnels = (daemonResult['tunnels'] as List?)?.cast<Map<String,dynamic>>() ?? [];
     final cfConfigs = await CloudflareService.fetchAllTunnelConfigs();
     final cfTunnels = await CloudflareService.listTunnels();
+    final localProcs = await CloudflaredService.getRunningTunnels();
+    final resolvedPorts = await CloudflaredService.resolveLocalPorts(localProcs);
+    final localByTunnelId = <String, TunnelInfo>{};
+    for (final p in localProcs) {
+      if (p.tunnelId != null) localByTunnelId[p.tunnelId!] = p;
+    }
 
     final all = <Map<String,dynamic>>[];
     final seen = <String>{};
@@ -434,15 +440,37 @@ class HttpApiServer {
       final proto = serviceStr.contains('://')
           ? serviceStr.substring(0, serviceStr.indexOf('://')).toLowerCase()
           : 'http';
+      final localProc = localByTunnelId[id];
+      final connections = t['connections'] as List? ?? [];
+      final cfStatus = t['status'] as String? ?? 'inactive';
+      final isRemoteConnected = connections.isNotEmpty || cfStatus == 'healthy';
+      final String state;
+      final String source;
+      int port = 0;
+      if (localProc != null) {
+        state = 'running';
+        source = 'local';
+        port = resolvedPorts[localProc.pid] ?? localProc.localPort ?? 0;
+      } else if (isRemoteConnected) {
+        state = 'remote';
+        source = 'cloudflare';
+      } else {
+        state = 'inactive';
+        source = 'cloudflare';
+      }
+      if (port == 0 && serviceStr.contains(':')) {
+        port = int.tryParse(serviceStr.split(':').last) ?? 0;
+      }
       all.add({
         'tunnelId': id,
         'name': t['name'] ?? '',
         'hostname': cfg['hostname'] ?? '',
-        'port': 0,
+        'port': port,
         'protocol': proto,
-        'state': 'inactive',
-        'source': 'cloudflare',
-        'status': t['status'] ?? 'inactive',
+        'state': state,
+        'source': source,
+        if (localProc != null) 'pid': localProc.pid,
+        'status': cfStatus,
         'service': serviceStr,
       });
     }

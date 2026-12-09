@@ -831,17 +831,43 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
     final Map<int, int> pidToTunnelPort = {};
     for (final t in runningTunnels) {
       final port = resolvedPorts[t.pid];
-      if (port == null) continue;
-      pidToTunnelPort[t.pid] = port;
-      final open = portByNumber[port];
-      if (open != null) {
-        if (t.tunnelId != null) {
+      if (port != null) pidToTunnelPort[t.pid] = port;
+      final open = port != null ? portByNumber[port] : null;
+      if (t.tunnelId != null) {
+        // Always mark locally-running tunnels even if lsof hides root-owned ports (e.g. sshd on :22)
+        if (open != null) {
           tunnelLocalProcess[t.tunnelId!] = open;
-        } else {
-          pidToLocalProcess[t.pid] = open;
+        } else if (port != null) {
+          tunnelLocalProcess[t.tunnelId!] = OpenPort(port: port, processName: '');
         }
+      } else if (open != null) {
+        pidToLocalProcess[t.pid] = open;
       }
     }
+
+    // Also include running tunnels reported by the local daemon via IPC
+    try {
+      final daemonRes = await _ipcDaemon('tunnel_list');
+      if (daemonRes['ok'] == true) {
+        final daemonTunnels = (daemonRes['tunnels'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        for (final dt in daemonTunnels) {
+          final id = dt['tunnelId'] as String?;
+          final state = dt['state'] as String?;
+          final dtPort = dt['port'] as int?;
+          final dtPid = dt['pid'] as int?;
+          if (id != null && state == 'running') {
+            tunnelLocalProcess.putIfAbsent(
+              id,
+              () => (dtPort != null ? portByNumber[dtPort] : null) ??
+                  OpenPort(port: dtPort ?? 0, processName: '', pid: dtPid),
+            );
+            if (dtPid != null && !runningTunnels.any((rt) => rt.pid == dtPid)) {
+              runningTunnels.add(TunnelInfo(pid: dtPid, tunnelId: id, localPort: dtPort));
+            }
+          }
+        }
+      }
+    } catch (_) {}
 
     final tunnels = await CloudflareService.listTunnels();
 
@@ -2869,7 +2895,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
       final String name = t['name'];
       final String status = t['status'] ?? 'unknown';
       final connections = t['connections'] as List? ?? [];
-      final bool hasActiveConnections = connections.isNotEmpty;
+      final bool hasActiveConnections = connections.isNotEmpty || status == 'healthy';
       final localProcess = _tunnelLocalProcess[tunnelId];
 
       final local = _activeTunnels.cast<ActiveTunnel?>().firstWhere((a) => a?.tunnelId == tunnelId, orElse: () => null);
@@ -2917,10 +2943,19 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
         final detectedPid = _runningTunnels
             .where((t) => t.tunnelId == tunnelId)
             .map((t) => t.pid)
-            .firstWhere((_) => true, orElse: () => -1);
+            .firstWhere((_) => true, orElse: () => localProcess.pid ?? -1);
+        final displayUrl = hostname.isNotEmpty
+            ? (service.startsWith('ssh://')
+                ? 'ssh://$hostname'
+                : service.startsWith('rdp://')
+                    ? 'rdp://$hostname'
+                    : service.startsWith('tcp://')
+                        ? 'tcp://$hostname'
+                        : 'https://$hostname')
+            : '';
         items.add(_buildTunnelRow(
           tunnelId: tunnelId,
-          title: hostname.isNotEmpty ? 'https://$hostname' : name,
+          title: displayUrl.isNotEmpty ? displayUrl : name,
           subtitle: _composeSubtitle(
             service: service,
             status: 'Running locally',
@@ -2929,7 +2964,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WindowListener {
           isLocal: true,
           isConnected: true,
           pid: detectedPid > 0 ? detectedPid : null,
-          url: hostname.isNotEmpty ? 'https://$hostname' : null,
+          url: displayUrl.isNotEmpty ? displayUrl : null,
         ));
       } else {
         renderedTunnelIds.add(tunnelId);

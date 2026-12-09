@@ -7,7 +7,7 @@ import { ToastService } from '../toast.service';
 import { ConfirmService } from '../confirm.service';
 import * as QRCode from 'qrcode';
 
-interface Tunnel { tunnelId: string; name?: string; state: string; hostname: string; port: number; protocol?: string; restartCount: number; notes?:string; tags?:string; serviceEnabled?:boolean; service?:string; status?: string; }
+interface Tunnel { tunnelId: string; name?: string; state: string; source?: string; pid?: number; hostname: string; port: number; protocol?: string; restartCount: number; notes?:string; tags?:string; serviceEnabled?:boolean; service?:string; status?: string; }
 interface DnsZone { id: string; name: string; }
 
 @Component({
@@ -71,6 +71,9 @@ interface DnsZone { id: string; name: string; }
           @for (t of tunnels(); track t.tunnelId) {
             <tr><td><span class="badge" [ngClass]="stateClass(t.state)">{{t.state}}</span></td>
               <td>{{t.hostname||'-'}}
+                @if (t.source==='local' && t.pid) {
+                  <span class="tag-chip" style="background:rgba(74,222,128,0.12);color:var(--green);border-color:rgba(74,222,128,0.3)" title="Running locally outside daemon (PID {{t.pid}})">local · {{t.pid}}</span>
+                }
                 @if (t.serviceEnabled) {
                   <span class="service-chip" title="Auto-start on boot is enabled (click to configure)" (click)="openServiceModal(t)">
                     <span class="material-icons" style="font-size:12px;vertical-align:middle">shield</span>Auto-start
@@ -84,13 +87,15 @@ interface DnsZone { id: string; name: string; }
               </td><td><div class="action-cell">
                 <button class="btn btn-ghost btn-xs" title="Notes" (click)="editingNotes=t.tunnelId;notesText=t.notes||'';selectedTags=splitTags(t.tags)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">edit_note</span></button>
                 <button class="btn btn-ghost btn-xs" [title]="t.serviceEnabled?'Auto-start enabled (click to configure)':'Auto-start disabled (click to configure)'" (click)="openServiceModal(t)" [style.color]="t.serviceEnabled?'var(--green)':''" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">shield</span></button>
-                @if (t.state!=='inactive') {
+                @if (t.state==='running' || t.state==='starting') {
                   @if (getProto(t) === 'ssh') {
                     <button class="btn btn-ghost btn-xs" title="Copy SSH command" (click)="copySsh(t.hostname)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">terminal</span></button>
                   }
                   <button class="btn btn-ghost btn-xs" title="Copy URL" (click)="copyUrl(tunnelUrl(t))" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">content_copy</span></button>
                   <button class="btn btn-ghost btn-xs" title="QR Code" (click)="showQr(tunnelUrl(t))" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">qr_code</span></button>
-                  <button class="btn btn-ghost btn-xs" title="Logs" (click)="showLogs(t.tunnelId)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">article</span></button>
+                  @if (t.source!=='local') {
+                    <button class="btn btn-ghost btn-xs" title="Logs" (click)="showLogs(t.tunnelId)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">article</span></button>
+                  }
                   <button class="btn btn-ghost btn-xs" title="Stop" (click)="unbind(t.tunnelId)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">stop_circle</span></button>
                 } @else {
                   <button class="btn btn-ghost btn-xs" title="QR Code" (click)="showQr(tunnelUrl(t))" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">qr_code</span></button>
@@ -258,7 +263,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     }
   }
 
-  stateClass(s:string) { return s==='running'?'badge-green':s==='crashed'?'badge-red':s==='starting'?'badge-yellow':s==='inactive'?'badge-gray':'badge-gray'; }
+  stateClass(s:string) { return s==='running'?'badge-green':s==='remote'?'badge-blue':s==='crashed'?'badge-red':s==='starting'?'badge-yellow':'badge-gray'; }
   extractPort(s?:string) { if(!s)return null; const m=s.match(/:(\d+)$/); return m?+m[1]:null; }
   getTagStyle(tag:string) { const c = this._tagColors[tag.toLowerCase()] || '#6366F1'; return {'background': c+'26', 'color': c, 'border-color': c+'66'}; }
   splitTags(tags?:string): string[] { return (tags||'').split(',').map(t=>t.trim()).filter(t=>t.length>0); }

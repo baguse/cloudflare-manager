@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'cloudflare_service.dart';
 import 'cloudflared_service.dart';
 import 'webhook_service.dart';
@@ -135,12 +136,24 @@ class TunnelOperations {
     return result;
   }
 
-  /// Unbind (stop) a tunnel — stops the daemon process but keeps config intact.
+  /// Unbind (stop) a tunnel — stops the daemon process (or external local process) but keeps config intact.
   static Future<Map<String, dynamic>> unbind({
     required String tunnelId,
     required IpcCall ipc,
   }) async {
-    return await ipc('tunnel_unbind', args: {'tunnelId': tunnelId});
+    final res = await ipc('tunnel_unbind', args: {'tunnelId': tunnelId});
+    if (res['ok'] == true) return res;
+
+    // Also stop any external local cloudflared process matching this tunnelId
+    final localProcs = await CloudflaredService.getRunningTunnels();
+    bool killed = false;
+    for (final p in localProcs) {
+      if (p.tunnelId == tunnelId) {
+        if (Process.killPid(p.pid)) killed = true;
+      }
+    }
+    if (killed) return {'ok': true, 'stoppedExternal': true};
+    return res;
   }
 
   /// Full delete — stops daemon, cleans up local files, deletes from Cloudflare.
