@@ -1187,7 +1187,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _stopTunnel(ActiveTunnel tunnel) async {
     final id = tunnel.tunnelId;
     if (id != null && _busyTunnelIds.contains(id)) return;
-    if (id != null) _busyTunnelIds.add(id);
+    if (id != null) {
+      _busyTunnelIds.add(id);
+      _watcher.unwatch(id);
+    }
 
     bool killed = false;
     if (id != null) {
@@ -1204,10 +1207,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       } else if (tunnel.process != null) {
         tunnel.process!.kill();
       }
+      if (id != null) {
+        await CloudflaredService.killTunnelById(id);
+      }
     }
 
     if (id != null) {
-      _watcher.unwatch(id);
       _tunnelLocalProcess.remove(id);
       _runningTunnels.removeWhere((t) => t.tunnelId == id);
     }
@@ -1453,6 +1458,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     if (id == null) return;
     if (!await _confirmDelete()) { _busyTunnelIds.remove(id); setState(() {}); return; }
+    _watcher.unwatch(id);
     _showToast('Deleting tunnel...', isInfo: true);
 
     final result = await TunnelOperations.deleteTunnel(tunnelId: id, ipc: _ipcDaemon);
@@ -1471,7 +1477,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _runningTunnels.removeWhere((t) => t.pid == pid);
         } catch (_) {}
       }
-      _watcher.unwatch(id);
       _showToast('Tunnel and DNS record deleted.');
     } else {
       _showToast('Failed to delete tunnel from Cloudflare.', isError: true);
@@ -3189,9 +3194,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             tooltip: 'Kill process',
             onPressed: () async {
               try {
-                await CloudflaredService.forceKillPid(t.pid);
                 if (t.tunnelId != null) {
                   _watcher.unwatch(t.tunnelId!);
+                }
+                await CloudflaredService.forceKillPid(t.pid);
+                if (t.tunnelId != null) {
+                  await CloudflaredService.killTunnelById(t.tunnelId!);
                   final cfg = _tunnelConfigs[t.tunnelId];
                   _fireWebhook(DaemonEventType.tunnelStopped,
                     tunnelId: t.tunnelId,
@@ -3458,7 +3466,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               tooltip: 'Kill external cloudflared process',
               onPressed: (tunnelId != null && _busyTunnelIds.contains(tunnelId)) ? null : () async {
                 if (tunnelId != null && _busyTunnelIds.contains(tunnelId)) return;
-                if (tunnelId != null) { _busyTunnelIds.add(tunnelId); setState(() {}); }
+                if (tunnelId != null) {
+                  _busyTunnelIds.add(tunnelId);
+                  _watcher.unwatch(tunnelId);
+                  setState(() {});
+                }
                 try {
                   if (tunnelId != null) {
                     final client = DaemonClient();
@@ -3470,7 +3482,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   }
                   await CloudflaredService.forceKillPid(pid);
                   if (tunnelId != null) {
-                    _watcher.unwatch(tunnelId!);
+                    await CloudflaredService.killTunnelById(tunnelId);
                     _tunnelLocalProcess.remove(tunnelId);
                     final cfg = _tunnelConfigs[tunnelId];
                     _fireWebhook(DaemonEventType.tunnelStopped,

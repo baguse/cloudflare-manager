@@ -126,6 +126,7 @@ class TunnelWatcher {
   Future<void> _check(WatchedTunnel t) async {
     if (!_watched.containsKey(t.tunnelId)) return;
     final alive = await _isAlive(t.currentPid);
+    if (!_watched.containsKey(t.tunnelId)) return;
     if (alive) {
       if (t.status == TunnelWatcherStatus.reconnecting || t.retryCount > 0) {
         t.retryCount = 0;
@@ -163,6 +164,10 @@ class TunnelWatcher {
         process = await CloudflaredService.startTunnelById(t.tunnelId);
       }
       if (process == null) throw Exception('startTunnelById returned null');
+      if (!_watched.containsKey(t.tunnelId)) {
+        process.kill();
+        return;
+      }
       t.currentPid = process.pid;
       t.retryCount = 0;
       t.nextBackoff = _minBackoff;
