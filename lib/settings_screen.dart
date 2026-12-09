@@ -9,6 +9,7 @@ import 'daemon/http_api.dart';
 import 'daemon/ipc_client.dart';
 import 'tray_service.dart';
 import 'app_storage.dart';
+import 'machine_identity.dart';
 
 class SettingsScreen extends StatefulWidget {
   final VoidCallback? onPortRangeChanged;
@@ -26,6 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _maxPortController = TextEditingController();
   final _bootDelayController = TextEditingController();
   final _maxRetriesController = TextEditingController();
+  final _machineAliasController = TextEditingController();
   bool _isLoading = false;
   int? _autoBindMinPort;
   int? _autoBindMaxPort;
@@ -128,9 +130,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final max = await _storage.read(key: 'auto_bind_max_port');
     final closeToTray = await _storage.read(key: 'close_to_tray');
     final autoStart = await _storage.read(key: 'auto_start');
+    final machineAlias = await _storage.read(key: MachineIdentity.machineAliasKey);
 
     if (token != null) _tokenController.text = token;
     if (accountId != null) _accountIdController.text = accountId;
+    if (machineAlias != null) _machineAliasController.text = machineAlias;
     if (min != null) {
       _autoBindMinPort = int.tryParse(min);
       _minPortController.text = min;
@@ -182,6 +186,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _isLoading = true);
     await _storage.write(key: CloudflareService.tokenKey, value: _tokenController.text.trim());
     await _storage.write(key: CloudflareService.accountIdKey, value: _accountIdController.text.trim());
+    await MachineIdentity.saveCustomAlias(_machineAliasController.text);
     await CfApiClient.setToken(_tokenController.text.trim());
     await CfApiClient.setAccountId(_accountIdController.text.trim());
     await _savePortRange();
@@ -275,6 +280,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Cloudflare API Token',
                       border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  const Text('Machine Identity',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Appended to new tunnel names so you can tell Linux and macOS tunnels apart. Defaults to ${Platform.operatingSystem}-${MachineIdentity.sanitizeSegment(Platform.localHostname)}.',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _machineAliasController,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Machine Alias (optional)',
+                      hintText: MachineIdentity.sanitizeSegment(Platform.localHostname),
+                      helperText: 'Tunnel suffix: ${MachineIdentity.fromParts(os: Platform.operatingSystem, hostname: Platform.localHostname, customAlias: _machineAliasController.text).suffix}',
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 32),

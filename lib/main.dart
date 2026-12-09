@@ -28,6 +28,7 @@ import 'tray_service.dart';
 import 'tunnel_service_manager.dart';
 import 'daemon/ipc_client.dart';
 import 'app_storage.dart';
+import 'machine_identity.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:brotli/brotli.dart';
@@ -633,6 +634,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _tunnelsSearchQuery = '';
   String _inspectorSearchQuery = '';
   String? _selectedTunnelTag;
+  String _selectedMachineFilter = 'all';
 
   @override
   void initState() {
@@ -666,6 +668,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _bootstrap() async {
+    await MachineIdentity.loadCurrent();
     await _fetchRemoteTunnels();
     await _restoreWatchedTunnels();
     createAutoBackup();
@@ -1162,9 +1165,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         currentPid: daemonPid,
       );
 
+      final machine = MachineIdentity.current;
+      final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-$subdomain-$port';
       final activeTunnel = ActiveTunnel(
         tunnelId: id,
-        name: isApex ? 'tunnel-root-$port' : 'tunnel-$subdomain-$port',
+        name: MachineIdentity.applyMachineSuffix(baseName, machine),
         localPort: port,
         url: protocol == 'ssh' ? 'ssh://$fullDomain' : 'https://$fullDomain',
         pid: daemonPid,
@@ -1990,6 +1995,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               backgroundColor: _panelBg(context),
               color: Color(0xFFF6821F),
             ),
+          _buildTunnelMachineFilter(),
           _buildTunnelTagFilter(),
           Expanded(
             child: tunnelWidgets.isEmpty
@@ -2899,14 +2905,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final localLabel = local != null
           ? _composeSubtitle(service: '', status: '', localTunnel: local)
           : (localProcess != null ? _composeSubtitle(service: '', status: '', external: localProcess) : '');
+      final parsedMachine = MachineIdentity.parseFromTunnelName(name);
+      final isRunningLocally = local != null || localProcess != null;
+      final isThisMachine = isRunningLocally || MachineIdentity.current.matchesParsed(parsedMachine);
+      final effectiveOs = parsedMachine?.os ?? (isRunningLocally ? Platform.operatingSystem.toLowerCase() : null);
+      final machineSearchText = '${parsedMachine?.displayLabel ?? ''} ${isThisMachine ? 'this machine' : ''}';
 
       if (_tunnelsSearchQuery.isNotEmpty) {
         if (!name.toLowerCase().contains(_tunnelsSearchQuery)
             && !url.toLowerCase().contains(_tunnelsSearchQuery)
             && !hostname.toLowerCase().contains(_tunnelsSearchQuery)
-            && !localLabel.toLowerCase().contains(_tunnelsSearchQuery)) {
+            && !localLabel.toLowerCase().contains(_tunnelsSearchQuery)
+            && !machineSearchText.toLowerCase().contains(_tunnelsSearchQuery)) {
           continue;
         }
+      }
+
+      if (_selectedMachineFilter == 'this' && !isThisMachine) {
+        continue;
+      } else if (_selectedMachineFilter == 'linux' && effectiveOs != 'linux') {
+        continue;
+      } else if (_selectedMachineFilter == 'macos' && effectiveOs != 'macos') {
+        continue;
+      } else if (_selectedMachineFilter == 'unassigned' && (parsedMachine != null || isRunningLocally)) {
+        continue;
       }
 
       if (_selectedTunnelTag != null && _selectedTunnelTag!.isNotEmpty) {
@@ -2930,6 +2952,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           isConnected: true,
           tunnel: local,
           watcherStatus: _watcher.watched[tunnelId]?.status,
+          tunnelName: name,
+          parsedMachine: parsedMachine,
+          isThisMachine: isThisMachine,
         ));
       } else if (localProcess != null) {
         renderedTunnelIds.add(tunnelId);
@@ -2958,16 +2983,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
           isConnected: true,
           pid: detectedPid > 0 ? detectedPid : null,
           url: displayUrl.isNotEmpty ? displayUrl : null,
+          tunnelName: name,
+          parsedMachine: parsedMachine,
+          isThisMachine: isThisMachine,
         ));
       } else {
         renderedTunnelIds.add(tunnelId);
         if (hasActiveConnections) {
+          final firstConn = connections.isNotEmpty && connections.first is Map ? connections.first as Map : null;
+          final originIp = firstConn?['origin_ip']?.toString();
+          final colo = firstConn?['colo_name']?.toString();
+          final connMeta = [
+            if (originIp != null && originIp.isNotEmpty) originIp,
+            if (colo != null && colo.isNotEmpty) colo,
+          ].join(' · ');
+          final connLabel = connMeta.isNotEmpty
+              ? 'Connected (${connections.length} conns · $connMeta)'
+              : 'Connected (${connections.length} conns)';
           items.add(_buildTunnelRow(
             tunnelId: tunnelId,
             title: hostname.isNotEmpty ? 'https://$hostname' : name,
-            subtitle: '$service  •  Connected (${connections.length} conns)',
+            subtitle: service.isNotEmpty ? '$service  •  $connLabel' : connLabel,
             isLocal: false,
             isConnected: true,
+            tunnelName: name,
+            parsedMachine: parsedMachine,
+            isThisMachine: isThisMachine,
           ));
         } else {
           items.add(_buildTunnelRow(
@@ -2977,6 +3018,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             isLocal: false,
             isConnected: false,
             onBind: (hostname.isNotEmpty && _isDaemonRunning) ? () => _bindExistingTunnel(tunnelId) : null,
+            tunnelName: name,
+            parsedMachine: parsedMachine,
+            isThisMachine: isThisMachine,
           ));
         }
       }
@@ -3052,6 +3096,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     return items;
+  }
+
+  Widget _buildTunnelMachineFilter() {
+    const options = <({String key, String label, IconData icon})>[
+      (key: 'all', label: 'All Machines', icon: Icons.devices),
+      (key: 'this', label: 'This Machine', icon: Icons.computer),
+      (key: 'linux', label: 'Linux', icon: Icons.terminal),
+      (key: 'macos', label: 'macOS', icon: Icons.laptop_mac),
+      (key: 'unassigned', label: 'Unassigned', icon: Icons.help_outline),
+    ];
+
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        children: options.map((opt) {
+          final isSelected = _selectedMachineFilter == opt.key;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: FilterChip(
+              avatar: Icon(
+                opt.icon,
+                size: 13,
+                color: isSelected ? Colors.white : Colors.grey,
+              ),
+              label: Text(opt.label, style: const TextStyle(fontSize: 11)),
+              selected: isSelected,
+              onSelected: (_) => setState(() => _selectedMachineFilter = opt.key),
+              selectedColor: const Color(0xFFF6821F),
+              showCheckmark: false,
+              labelStyle: TextStyle(
+                fontSize: 11,
+                color: isSelected ? Colors.white : Colors.grey,
+              ),
+              backgroundColor: _cardBg(context),
+              side: BorderSide.none,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              visualDensity: VisualDensity.compact,
+            ),
+          );
+        }).toList(),
+      ),
+    );
   }
 
   Widget _buildTunnelTagFilter() {
@@ -3284,7 +3372,68 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return parts.join('  •  ');
   }
 
-  Widget _buildTunnelRow({String? tunnelId, required String title, required String subtitle, required bool isLocal, bool isConnected = false, ActiveTunnel? tunnel, int? pid, String? url, VoidCallback? onBind, TunnelWatcherStatus? watcherStatus}) {
+  Future<void> _assignTunnelToThisMachine(String tunnelId, String currentName) async {
+    if (_busyTunnelIds.contains(tunnelId)) return;
+    _busyTunnelIds.add(tunnelId);
+    setState(() {});
+    final machine = await MachineIdentity.loadCurrent();
+    final newName = MachineIdentity.applyMachineSuffix(currentName, machine);
+    final res = await CloudflareService.renameTunnelResult(tunnelId, newName);
+    _busyTunnelIds.remove(tunnelId);
+    if (res['ok'] == true) {
+      _showToast('Assigned tunnel to ${machine.displayLabel}');
+      await _fetchRemoteTunnels();
+    } else {
+      _showToast('Failed to assign machine: ${res['error'] ?? 'Unknown error'}', isError: true);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _buildMachineBadge({
+    required bool isThisMachine,
+    ParsedMachine? parsedMachine,
+  }) {
+    final String label;
+    final Color color;
+    final IconData icon;
+
+    if (isThisMachine) {
+      final current = MachineIdentity.current;
+      label = parsedMachine != null ? 'This Machine (${current.displayLabel})' : 'This Machine';
+      color = Colors.greenAccent;
+      icon = Platform.isMacOS ? Icons.laptop_mac : Icons.computer;
+    } else if (parsedMachine != null) {
+      label = parsedMachine.displayLabel;
+      color = parsedMachine.os == 'macos' ? Colors.purpleAccent : Colors.lightBlueAccent;
+      icon = parsedMachine.os == 'macos' ? Icons.laptop_mac : Icons.terminal;
+    } else {
+      label = 'Unassigned';
+      color = Colors.grey;
+      icon = Icons.help_outline;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTunnelRow({String? tunnelId, required String title, required String subtitle, required bool isLocal, bool isConnected = false, ActiveTunnel? tunnel, int? pid, String? url, VoidCallback? onBind, TunnelWatcherStatus? watcherStatus, String? tunnelName, ParsedMachine? parsedMachine, bool isThisMachine = false}) {
     final Color borderColor = isLocal
         ? Colors.green.withOpacity(0.5)
         : isConnected
@@ -3357,6 +3506,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const SizedBox(width: 8),
                           _buildWatcherChip(watcherStatus),
                         ],
+                        if (tunnelId != null) ...[
+                          const SizedBox(width: 8),
+                          _buildMachineBadge(
+                            isThisMachine: isThisMachine,
+                            parsedMachine: parsedMachine,
+                          ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -3390,6 +3546,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+            if (tunnelId != null && tunnelName != null && !MachineIdentity.current.matchesParsed(parsedMachine))
+              IconButton(
+                icon: const Icon(Icons.label_outline, size: 20, color: Colors.grey),
+                tooltip: 'Assign to this machine (${MachineIdentity.current.displayLabel})',
+                onPressed: _busyTunnelIds.contains(tunnelId)
+                    ? null
+                    : () => _assignTunnelToThisMachine(tunnelId, tunnelName),
+              ),
             if (tunnelId != null)
               IconButton(
                 icon: Icon(Icons.edit_note, size: 20, color: (notes != null && notes.isNotEmpty) ? const Color(0xFFF6821F) : Colors.grey),

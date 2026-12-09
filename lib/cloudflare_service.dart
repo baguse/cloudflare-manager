@@ -454,6 +454,28 @@ class CloudflareService {
     return res['ok'] == true;
   }
 
+  // Rename an existing Tunnel on Cloudflare
+  static Future<Map<String, dynamic>> renameTunnelResult(String tunnelId, String newName) async {
+    try {
+      final accountId = await AppStorage.instance.read(key: accountIdKey);
+      final headers = await _getHeaders();
+
+      final response = await http.patch(
+        Uri.parse('$baseUrl/accounts/$accountId/cfd_tunnel/$tunnelId'),
+        headers: headers,
+        body: json.encode({'name': newName}),
+      );
+
+      final data = json.decode(response.body);
+      if (response.statusCode == 200 && data['success'] == true) {
+        return {'ok': true, 'name': data['result']?['name'] ?? newName};
+      }
+      return {'ok': false, 'error': _extractErrorMessage(data, statusCode: response.statusCode)};
+    } catch (e) {
+      return {'ok': false, 'error': 'Error renaming tunnel: $e'};
+    }
+  }
+
   // Delete a Tunnel with full result details
   static Future<Map<String, dynamic>> deleteTunnelResult(String tunnelId, {bool cascade = true}) async {
     try {

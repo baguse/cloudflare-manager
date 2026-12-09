@@ -3,6 +3,7 @@ import 'cloudflare_service.dart';
 import 'cloudflared_service.dart';
 import 'webhook_service.dart';
 import 'app_storage.dart';
+import 'machine_identity.dart';
 import 'daemon/events.dart';
 
 typedef IpcCall = Future<Map<String, dynamic>> Function(String cmd, {Map<String, dynamic>? args});
@@ -25,7 +26,9 @@ class TunnelOperations {
     final isApex = sub.isEmpty || sub == '@';
     final hostname = isApex ? zoneName : '$sub.$zoneName';
     final dnsRecordName = isApex ? zoneName : sub;
-    final tunnelName = isApex ? 'tunnel-root-$port' : 'tunnel-$sub-$port';
+    final machine = await MachineIdentity.loadCurrent();
+    final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-$sub-$port';
+    final tunnelName = MachineIdentity.applyMachineSuffix(baseName, machine);
     final proto = protocol.toLowerCase().trim().replaceAll('://', '');
 
     // Set credentials for CloudflareService
