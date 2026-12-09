@@ -15,6 +15,7 @@ class TunnelServiceManager {
 
   static const _serviceName = 'cloudflare-manager';
   static const _serviceLabel = 'com.cloudflare.manager.daemon';
+  static const _serverServiceLabel = 'com.cloudflare.manager.server';
 
   String get _serviceFileDir {
     if (Platform.isLinux) {
@@ -33,6 +34,8 @@ class TunnelServiceManager {
     if (Platform.isMacOS) return '$_serviceFileDir/$_serviceLabel.plist';
     return '$_serviceFileDir/$_serviceName';
   }
+
+  String get _serverServiceFilePath => '$_serviceFileDir/$_serverServiceLabel.plist';
 
   String get _linuxUnitName => '$_serviceName.service';
 
@@ -61,6 +64,9 @@ class TunnelServiceManager {
         return true;
       }
     }
+    if (Platform.isMacOS) {
+      return await File(_serviceFilePath).exists() || await File(_serverServiceFilePath).exists();
+    }
     return await File(_serviceFilePath).exists();
   }
 
@@ -73,7 +79,9 @@ class TunnelServiceManager {
       if (Platform.isMacOS) {
         final domain = await _domain;
         final result = await Process.run('launchctl', ['print', '$domain/$_serviceLabel']);
-        return result.exitCode == 0;
+        if (result.exitCode == 0) return true;
+        final serverResult = await Process.run('launchctl', ['print', '$domain/$_serverServiceLabel']);
+        return serverResult.exitCode == 0;
       }
     } catch (_) {}
     return false;
@@ -129,21 +137,14 @@ class TunnelServiceManager {
     if (Platform.isMacOS) {
       final dir = Directory(_serviceFileDir);
       if (!await dir.exists()) await dir.create(recursive: true);
-      final installedBinary = '/usr/local/lib/cloudflare-manager/cloudflare_manager';
 
-      String execLine;
-      if (await File(installedBinary).exists()) {
-        execLine = '$installedBinary daemon start';
-      } else if (await File(cliScript).exists()) {
-        final dartExe = await _findDart();
-        execLine = '$dartExe run $cliScript daemon start';
-      } else {
-        execLine = '$exe daemon start';
-      }
+      final execArgs = await _macosExecArgs();
       _log('[svc] installService: plist path=$_serviceFilePath');
-      _log('[svc] installService: execLine=$execLine');
-      await File(_serviceFilePath).writeAsString(_macosPlistContent(execLine.split(' ')));
+      _log('[svc] installService: execArgs=$execArgs');
+      await File(_serviceFilePath).writeAsString(_macosPlistContent(execArgs));
       final domain = await _domain;
+      await Process.run('launchctl', ['bootout', '$domain/$_serviceLabel']);
+      await Future.delayed(const Duration(milliseconds: 300));
       final bootResult = await Process.run('launchctl', ['bootstrap', domain, _serviceFilePath]);
       _log('[svc] installService: bootstrap exit=${bootResult.exitCode} stdout=${bootResult.stdout} stderr=${bootResult.stderr}');
       if (bootResult.exitCode != 0) {
@@ -223,6 +224,18 @@ class TunnelServiceManager {
       if (Platform.isMacOS) {
         final domain = await _domain;
 
+        // If only server LaunchAgent is installed, start/restart it instead of creating a duplicate daemon plist
+        if (!await File(_serviceFilePath).exists() && await File(_serverServiceFilePath).exists()) {
+          _log('[svc] startDaemon: restarting server LaunchAgent $_serverServiceLabel...');
+          await Process.run('launchctl', ['bootout', '$domain/$_serverServiceLabel']);
+          await Future.delayed(const Duration(milliseconds: 500));
+          final result = await Process.run('launchctl', ['bootstrap', domain, _serverServiceFilePath]);
+          if (result.exitCode != 0) {
+            return 'bootstrap failed: ${result.stderr}'.trim();
+          }
+          return null;
+        }
+
         _log('[svc] startDaemon: booting out old instance...');
         await Process.run('launchctl', ['bootout', '$domain/$_serviceLabel']);
         await Future.delayed(const Duration(milliseconds: 500));
@@ -243,25 +256,30 @@ class TunnelServiceManager {
     }
   }
 
-  Future<void> _writePlist() async {
+  Future<List<String>> _macosExecArgs() async {
     final exe = Platform.resolvedExecutable;
     final scriptUri = Platform.script;
     final scriptPath = scriptUri.toFilePath();
-    final projectDir = scriptPath.contains('/lib/') 
+    final projectDir = scriptPath.contains('/lib/')
         ? scriptPath.substring(0, scriptPath.indexOf('/lib/'))
         : Directory.current.path;
     final cliScript = '$projectDir/bin/cloudflare_manager.dart';
+    const installedBinary = '/usr/local/lib/cloudflare-manager/cloudflare_manager';
 
-    final useDart = await File(cliScript).exists();
-    String execLine;
-    if (useDart) {
+    if (await File(installedBinary).exists()) {
+      return [installedBinary, 'daemon', 'start'];
+    } else if (await File(cliScript).exists()) {
       final dartExe = await _findDart();
-      execLine = '$dartExe run $cliScript daemon start';
+      return [dartExe, 'run', cliScript, 'daemon', 'start'];
     } else {
-      execLine = '$exe daemon start';
+      return [exe, 'daemon', 'start'];
     }
-    _log('[svc] _writePlist: execLine=$execLine');
-    await File(_serviceFilePath).writeAsString(_macosPlistContent(execLine.split(' ')));
+  }
+
+  Future<void> _writePlist() async {
+    final execArgs = await _macosExecArgs();
+    _log('[svc] _writePlist: execArgs=$execArgs');
+    await File(_serviceFilePath).writeAsString(_macosPlistContent(execArgs));
   }
 
   Future<String?> stopDaemon() async {
@@ -284,6 +302,9 @@ class TunnelServiceManager {
         _log('[svc] stopDaemon: booting out $domain/$_serviceLabel');
         var result = await Process.run('launchctl', ['bootout', '$domain/$_serviceLabel']);
         _log('[svc] stopDaemon: bootout exit=${result.exitCode} stderr=${result.stderr}');
+        if (await File(_serverServiceFilePath).exists()) {
+          await Process.run('launchctl', ['bootout', '$domain/$_serverServiceLabel']);
+        }
         await Future.delayed(const Duration(seconds: 1));
         await _forceKillDaemon();
         return null;

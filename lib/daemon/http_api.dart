@@ -1036,11 +1036,13 @@ class HttpApiServer {
 
     final candidates = <String>[
       '$exeDir/web/dist/browser',
+      '$exeDir/../Resources/web/dist/browser',
       '$exeDir/../web/dist/browser',
       '$exeDir/../../web/dist/browser',
       '$home/.cloudflared/web/dist/browser',
       '${Directory.current.path}/web/dist/browser',
       '$exeDir/web/dist',
+      '$exeDir/../Resources/web/dist',
       '$exeDir/../web/dist',
       '$exeDir/../../web/dist',
       '$home/.cloudflared/web/dist',
