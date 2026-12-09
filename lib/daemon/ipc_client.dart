@@ -27,6 +27,9 @@ class DaemonClient {
         InternetAddress(socketPath, type: InternetAddressType.unix),
         0,
       );
+      _socket!.done.catchError((_) {
+        _socket = null;
+      });
       _socket!.listen(
         _onData,
         onDone: () {
@@ -38,7 +41,12 @@ class DaemonClient {
         },
         onError: (_) {
           _socket = null;
+          for (final c in _pending) {
+            if (!c.isCompleted) c.complete({'ok': false, 'error': 'disconnected'});
+          }
+          _pending.clear();
         },
+        cancelOnError: true,
       );
       return true;
     } catch (_) {
@@ -61,7 +69,13 @@ class DaemonClient {
     _pending.add(completer);
 
     final msg = {'command': command, ...?args};
-    _socket!.add(utf8.encode(json.encode(msg) + '\n'));
+    try {
+      _socket!.add(utf8.encode(json.encode(msg) + '\n'));
+    } catch (_) {
+      _pending.remove(completer);
+      disconnect();
+      return {'ok': false, 'error': 'disconnected'};
+    }
 
     return completer.future.timeout(
       const Duration(seconds: 10),

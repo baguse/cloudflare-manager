@@ -202,9 +202,12 @@ class CloudflareDaemon {
 
     _ipcServer!.listen((client) {
       _ipcClients.add(client);
+      client.done.catchError((_) => _ipcClients.remove(client));
       client.listen(
         (data) => _handleIpcMessage(client, utf8.decode(data)),
         onDone: () => _ipcClients.remove(client),
+        onError: (_) => _ipcClients.remove(client),
+        cancelOnError: true,
       );
     });
   }
@@ -481,7 +484,11 @@ class CloudflareDaemon {
   }
 
   void _sendIpc(Socket client, Map<String, dynamic> data) {
-    client.add(utf8.encode(json.encode(data) + '\n'));
+    try {
+      client.add(utf8.encode(json.encode(data) + '\n'));
+    } catch (_) {
+      _ipcClients.remove(client);
+    }
   }
 
   void _emit(DaemonEvent event) {
@@ -491,7 +498,7 @@ class CloudflareDaemon {
     final line = event.toJsonLine();
     stdout.writeln('[event] $line');
 
-    for (final client in _ipcClients) {
+    for (final client in List<Socket>.from(_ipcClients)) {
       _sendIpc(client, {'type': 'event', 'event': event.toJson()});
     }
 
