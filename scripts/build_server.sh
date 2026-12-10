@@ -261,7 +261,6 @@ SPEC
     cd "$PROJECT_DIR/build"
     TAR_NAME="$NAME-v${VERSION}-${OS}-${ARCH}.tar.gz"
     tar czf "$TAR_NAME" "$NAME-$VERSION"
-    ln -sf "$TAR_NAME" "$NAME-v${VERSION}.tar.gz" 2>/dev/null || true
     echo "Done: $PROJECT_DIR/build/$TAR_NAME"
     ;;
 esac
