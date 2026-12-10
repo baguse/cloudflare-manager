@@ -232,6 +232,7 @@ X-GNOME-Autostart-enabled=true
     <key>ProgramArguments</key>
     <array>
         <string>$exe</string>
+        <string>--hidden</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
