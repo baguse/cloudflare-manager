@@ -20,6 +20,12 @@ import { ToastService } from '../toast.service';
         }
       </div>
     </div>
+    <div class="card"><h3 class="section-title">Machine Identity</h3><p class="section-desc">Appended to new tunnel names so you can tell Linux and macOS tunnels apart. Leave empty to use <code>{{settings['default_machine_label'] || 'os-hostname'}}</code>.</p>
+      <div class="setting-row"><span>Machine Alias (optional)</span><input class="input" [(ngModel)]="settings['cf_machine_alias']" style="width:320px" [placeholder]="settings['default_machine_label'] || 'os-hostname'"></div>
+      @if (settings['current_machine_suffix']) {
+        <div class="setting-row"><span>Current Tunnel Suffix</span><span class="mono muted">{{settings['current_machine_suffix']}}</span></div>
+      }
+    </div>
     <div class="card"><h3 class="section-title">cloudflared Binary Detection</h3><p class="section-desc">Host executable required to run and manage Cloudflare Tunnels.</p>
       <div class="setting-row">
         <span>Detection Status</span>

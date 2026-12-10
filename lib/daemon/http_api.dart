@@ -14,6 +14,7 @@ import '../cloudflared_service.dart';
 import '../tunnel_operations.dart';
 import '../auto_backup.dart';
 import '../app_storage.dart';
+import '../machine_identity.dart';
 
 class HttpApiServer {
   final int port;
@@ -237,6 +238,9 @@ class HttpApiServer {
         case _ when routePath.startsWith('/tunnels/') && routePath.endsWith('/delete') && method == 'POST':
           await _handleDeleteTunnel(segments[1], request.response);
           break;
+        case _ when routePath.startsWith('/tunnels/') && routePath.endsWith('/assign-machine') && method == 'POST':
+          await _handleAssignMachine(segments[1], request.response);
+          break;
         case _ when routePath.startsWith('/logs/') && method == 'GET':
           await _handleTunnelLogs(segments[1], request.uri.queryParameters['limit'], request.response);
           break;
@@ -408,6 +412,11 @@ class HttpApiServer {
     final daemonTunnels = (daemonResult['tunnels'] as List?)?.cast<Map<String,dynamic>>() ?? [];
     final cfConfigs = await CloudflareService.fetchAllTunnelConfigs();
     final cfTunnels = await CloudflareService.listTunnels();
+    final cfById = <String, Map<String, dynamic>>{
+      for (final t in cfTunnels)
+        if (t['id'] is String) t['id'] as String: t,
+    };
+    final currentMachine = await MachineIdentity.loadCurrent();
     final localProcs = await CloudflaredService.getRunningTunnels();
     final resolvedPorts = await CloudflaredService.resolveLocalPorts(localProcs);
     final localByTunnelId = <String, TunnelInfo>{};
@@ -421,21 +430,32 @@ class HttpApiServer {
       final id = d['tunnelId'] as String? ?? '';
       seen.add(id);
       final cfg = cfConfigs[id] ?? <String,String>{};
+      final cfInfo = cfById[id];
+      final cfName = (cfInfo?['name'] as String?) ?? (d['name'] as String?) ?? '';
+      final parsedMachine = MachineIdentity.parseFromTunnelName(cfName);
       final serviceStr = cfg['service'] ?? d['service'] ?? '';
       final proto = serviceStr.contains('://')
           ? serviceStr.substring(0, serviceStr.indexOf('://')).toLowerCase()
           : ((d['port'] == 22 || d['port'] == 2222) ? 'ssh' : 'http');
       all.add({
         ...d,
+        if (cfName.isNotEmpty) 'name': cfName,
         'source': 'daemon',
         if (serviceStr.isNotEmpty) 'service': serviceStr,
         'protocol': proto,
+        'machineOs': parsedMachine?.os ?? currentMachine.os,
+        if (parsedMachine?.host != null) 'machineHost': parsedMachine!.host,
+        if (parsedMachine != null) 'machineLabel': parsedMachine.displayLabel,
+        'isThisMachine': true,
+        'machineAssigned': currentMachine.matchesParsed(parsedMachine),
       });
     }
     for (final t in cfTunnels) {
       final id = t['id'] as String? ?? '';
       if (seen.contains(id)) continue;
       final cfg = cfConfigs[id] ?? <String,String>{};
+      final cfName = t['name'] as String? ?? '';
+      final parsedMachine = MachineIdentity.parseFromTunnelName(cfName);
       final serviceStr = cfg['service'] ?? '';
       final proto = serviceStr.contains('://')
           ? serviceStr.substring(0, serviceStr.indexOf('://')).toLowerCase()
@@ -461,9 +481,14 @@ class HttpApiServer {
       if (port == 0 && serviceStr.contains(':')) {
         port = int.tryParse(serviceStr.split(':').last) ?? 0;
       }
+      final isRunningLocally = localProc != null;
+      final isThisMachine = isRunningLocally || currentMachine.matchesParsed(parsedMachine);
+      final firstConn = connections.isNotEmpty && connections.first is Map ? connections.first as Map : null;
+      final originIp = firstConn?['origin_ip']?.toString();
+      final colo = firstConn?['colo_name']?.toString();
       all.add({
         'tunnelId': id,
-        'name': t['name'] ?? '',
+        'name': cfName,
         'hostname': cfg['hostname'] ?? '',
         'port': port,
         'protocol': proto,
@@ -472,11 +497,29 @@ class HttpApiServer {
         if (localProc != null) 'pid': localProc.pid,
         'status': cfStatus,
         'service': serviceStr,
+        if (parsedMachine?.os != null || isRunningLocally)
+          'machineOs': parsedMachine?.os ?? currentMachine.os,
+        if (parsedMachine?.host != null) 'machineHost': parsedMachine!.host,
+        if (parsedMachine != null) 'machineLabel': parsedMachine.displayLabel,
+        'isThisMachine': isThisMachine,
+        'machineAssigned': currentMachine.matchesParsed(parsedMachine),
+        if (originIp != null && originIp.isNotEmpty) 'originIp': originIp,
+        if (colo != null && colo.isNotEmpty) 'colo': colo,
       });
     }
 
     await CloudflaredService.mergeTunnelNotes(all);
-    _jsonResponse(response, 200, {'ok': true, 'tunnels': all, 'daemonRunning': onIpcCall != null || File(_socketPath).existsSync()});
+    _jsonResponse(response, 200, {
+      'ok': true,
+      'tunnels': all,
+      'daemonRunning': onIpcCall != null || File(_socketPath).existsSync(),
+      'currentMachine': {
+        'os': currentMachine.os,
+        'host': currentMachine.host,
+        'label': currentMachine.displayLabel,
+        'suffix': currentMachine.suffix,
+      },
+    });
   }
 
   Future<void> _handleListTunnels(HttpResponse response) async {
@@ -898,9 +941,13 @@ class HttpApiServer {
       'theme_mode',
       CloudflareService.tokenKey,
       CloudflareService.accountIdKey,
+      MachineIdentity.machineAliasKey,
     ]) {
       data[key] = await AppStorage.instance.read(key: key);
     }
+    final currentMachine = await MachineIdentity.loadCurrent();
+    data['default_machine_label'] = '${Platform.operatingSystem}-${MachineIdentity.sanitizeSegment(Platform.localHostname)}';
+    data['current_machine_suffix'] = currentMachine.suffix;
     final dcfg = File('$home/.cloudflared/daemon.json');
     if (await dcfg.exists()) {
       try {
@@ -943,6 +990,10 @@ class HttpApiServer {
       // Guard: do not wipe existing Cloudflare credentials if an empty string is passed
       if ((entry.key == CloudflareService.tokenKey || entry.key == CloudflareService.accountIdKey) &&
           (newVal == null || newVal.trim().isEmpty)) {
+        continue;
+      }
+      if (entry.key == MachineIdentity.machineAliasKey) {
+        await MachineIdentity.saveCustomAlias(newVal);
         continue;
       }
       final oldVal = await AppStorage.instance.read(key: entry.key);
@@ -1021,6 +1072,23 @@ class HttpApiServer {
   Future<void> _handleDeleteTunnel(String tunnelId, HttpResponse response) async {
     final result = await TunnelOperations.deleteTunnel(tunnelId: tunnelId, ipc: _ipc);
     _jsonResponse(response, result['ok'] == true ? 200 : 500, result);
+  }
+
+  Future<void> _handleAssignMachine(String tunnelId, HttpResponse response) async {
+    final tunnels = await CloudflareService.listTunnels();
+    final match = tunnels.where((t) => t['id'] == tunnelId).firstOrNull;
+    if (match == null) {
+      _jsonResponse(response, 404, {'ok': false, 'error': 'Tunnel not found on Cloudflare'});
+      return;
+    }
+    final currentName = (match['name'] as String?) ?? 'tunnel-$tunnelId';
+    final machine = await MachineIdentity.loadCurrent();
+    final newName = MachineIdentity.applyMachineSuffix(currentName, machine);
+    final res = await CloudflareService.renameTunnelResult(tunnelId, newName);
+    _jsonResponse(response, res['ok'] == true ? 200 : 500, {
+      ...res,
+      'machineLabel': machine.displayLabel,
+    });
   }
 
   Future<void> _handleZones(HttpResponse response) async {

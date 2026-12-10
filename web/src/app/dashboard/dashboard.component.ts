@@ -7,7 +7,7 @@ import { ToastService } from '../toast.service';
 import { ConfirmService } from '../confirm.service';
 import * as QRCode from 'qrcode';
 
-interface Tunnel { tunnelId: string; name?: string; state: string; source?: string; pid?: number; hostname: string; port: number; protocol?: string; restartCount: number; notes?:string; tags?:string; serviceEnabled?:boolean; service?:string; status?: string; }
+interface Tunnel { tunnelId: string; name?: string; state: string; source?: string; pid?: number; hostname: string; port: number; protocol?: string; restartCount: number; notes?:string; tags?:string; serviceEnabled?:boolean; service?:string; status?: string; machineOs?: string; machineHost?: string; machineLabel?: string; isThisMachine?: boolean; machineAssigned?: boolean; originIp?: string; colo?: string; }
 interface DnsZone { id: string; name: string; }
 
 @Component({
@@ -65,14 +65,49 @@ interface DnsZone { id: string; name: string; }
       }
     }
     <div class="stats-row"><div class="stat"><span class="stat-num">{{tunnels().length}}</span><span class="stat-label">Tunnels</span></div><div class="stat"><span class="stat-num green">{{runningCount()}}</span><span class="stat-label">Running</span></div><div class="stat"><span class="stat-num red">{{crashedCount()}}</span><span class="stat-label">Crashed</span></div><div class="stat"><span class="stat-num muted">{{stoppedCount()}}</span><span class="stat-label">Inactive</span></div></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;flex:1">
+        @for (opt of machineFilterOptions; track opt.key) {
+          <button
+            class="btn btn-xs"
+            [class.btn-primary]="machineFilter() === opt.key"
+            [class.btn-ghost]="machineFilter() !== opt.key"
+            (click)="machineFilter.set(opt.key)"
+            style="display:inline-flex;align-items:center;gap:4px">
+            <span class="material-icons" style="font-size:13px">{{opt.icon}}</span>
+            {{opt.label}}
+          </button>
+        }
+      </div>
+      <input
+        class="input"
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+        placeholder="Search hostname, name, OS..."
+        style="width:220px;padding:4px 10px;font-size:12px">
+    </div>
     <div class="card">
-      @if (tunnels().length > 0) {
+      @if (filteredTunnels().length > 0) {
         <table><thead><tr><th>Status</th><th>Hostname</th><th>Protocol / Port</th><th>Actions</th></tr></thead><tbody>
-          @for (t of tunnels(); track t.tunnelId) {
+          @for (t of filteredTunnels(); track t.tunnelId) {
             <tr><td><span class="badge" [ngClass]="stateClass(t.state)">{{t.state}}</span></td>
               <td>{{t.hostname||'-'}}
+                @if (t.isThisMachine) {
+                  <span class="tag-chip" style="background:rgba(74,222,128,0.12);color:var(--green);border-color:rgba(74,222,128,0.3)" title="Matches this machine">
+                    {{t.machineLabel ? 'This Machine (' + t.machineLabel + ')' : 'This Machine'}}
+                  </span>
+                } @else if (t.machineLabel) {
+                  <span class="tag-chip" [style.background]="t.machineOs==='macos'?'rgba(192,132,252,0.14)':'rgba(96,165,250,0.14)'" [style.color]="t.machineOs==='macos'?'#c084fc':'#60a5fa'" [style.border-color]="t.machineOs==='macos'?'rgba(192,132,252,0.35)':'rgba(96,165,250,0.35)'">
+                    {{t.machineLabel}}
+                  </span>
+                } @else {
+                  <span class="tag-chip" style="background:rgba(148,163,184,0.12);color:var(--muted);border-color:rgba(148,163,184,0.25)">Unassigned</span>
+                }
                 @if (t.source==='local' && t.pid) {
                   <span class="tag-chip" style="background:rgba(74,222,128,0.12);color:var(--green);border-color:rgba(74,222,128,0.3)" title="Running locally outside daemon (PID {{t.pid}})">local · {{t.pid}}</span>
+                }
+                @if (t.state==='remote' && (t.originIp || t.colo)) {
+                  <span class="tag-chip" style="background:rgba(96,165,250,0.12);color:#60a5fa;border-color:rgba(96,165,250,0.3)">{{t.originIp || ''}}{{t.originIp && t.colo ? ' · ' : ''}}{{t.colo || ''}}</span>
                 }
                 @if (t.serviceEnabled) {
                   <span class="service-chip" title="Auto-start on boot is enabled (click to configure)" (click)="openServiceModal(t)">
@@ -85,6 +120,9 @@ interface DnsZone { id: string; name: string; }
                 <span class="proto-badge" [ngClass]="'proto-' + getProto(t)">{{getProto(t).toUpperCase()}}</span>
                 <span style="margin-left:6px">{{t.port||extractPort(t.service)||'-'}}</span>
               </td><td><div class="action-cell">
+                @if (!t.machineAssigned) {
+                  <button class="btn btn-ghost btn-xs" [title]="'Assign to this machine (' + (currentMachine()?.label || 'current') + ')'" (click)="assignToThisMachine(t.tunnelId)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">label_outline</span></button>
+                }
                 <button class="btn btn-ghost btn-xs" title="Notes" (click)="editingNotes=t.tunnelId;notesText=t.notes||'';selectedTags=splitTags(t.tags)" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">edit_note</span></button>
                 <button class="btn btn-ghost btn-xs" [title]="t.serviceEnabled?'Auto-start enabled (click to configure)':'Auto-start disabled (click to configure)'" (click)="openServiceModal(t)" [style.color]="t.serviceEnabled?'var(--green)':''" [disabled]="actingTunnelId()==t.tunnelId"><span class="material-icons" style="font-size:16px">shield</span></button>
                 @if (t.state==='running' || t.state==='starting') {
@@ -118,7 +156,7 @@ interface DnsZone { id: string; name: string; }
           }
         </tbody></table>
       } @else {
-        <div class="empty">No tunnels yet.</div>
+        <div class="empty">{{ tunnels().length === 0 ? 'No tunnels yet.' : 'No tunnels match the current filter.' }}</div>
       }
     </div>
 
@@ -224,6 +262,31 @@ export class DashboardComponent implements OnInit, OnDestroy {
   loading = signal(false);
   error = signal('');
   tunnels = signal<Tunnel[]>([]);
+  currentMachine = signal<{os:string; host:string; label:string; suffix:string} | null>(null);
+  machineFilter = signal<'all' | 'this' | 'linux' | 'macos' | 'unassigned'>('all');
+  searchQuery = signal('');
+  machineFilterOptions: Array<{key: 'all' | 'this' | 'linux' | 'macos' | 'unassigned'; label: string; icon: string}> = [
+    { key: 'all', label: 'All Machines', icon: 'devices' },
+    { key: 'this', label: 'This Machine', icon: 'computer' },
+    { key: 'linux', label: 'Linux', icon: 'terminal' },
+    { key: 'macos', label: 'macOS', icon: 'laptop_mac' },
+    { key: 'unassigned', label: 'Unassigned', icon: 'help_outline' },
+  ];
+  filteredTunnels = computed(() => {
+    const filter = this.machineFilter();
+    const q = this.searchQuery().trim().toLowerCase();
+    return this.tunnels().filter(t => {
+      if (filter === 'this' && !t.isThisMachine) return false;
+      if (filter === 'linux' && t.machineOs !== 'linux') return false;
+      if (filter === 'macos' && t.machineOs !== 'macos') return false;
+      if (filter === 'unassigned' && (t.machineOs || t.isThisMachine)) return false;
+      if (q) {
+        const hay = `${t.hostname||''} ${t.name||''} ${t.machineLabel||''} ${t.isThisMachine?'this machine':''} ${t.service||''} ${t.notes||''} ${t.tags||''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
   runningCount = computed(() => this.tunnels().filter(t=>t.state==='running').length);
   crashedCount = computed(() => this.tunnels().filter(t=>t.state==='crashed').length);
   stoppedCount = computed(() => this.tunnels().filter(t=>t.state==='stopped'||t.state==='inactive').length);
@@ -250,7 +313,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   ngOnDestroy() {}
 
   async refreshAll() { this.loading.set(true); this.error.set(''); try { await this.refreshTunnels(); await this._loadZones(); await this.api.checkCloudflared(); } catch {} finally { this.loading.set(false); } }
-  async refreshTunnels() { try { const r = await this.api.call('/api/tunnels/all'); this.tunnels.set(r.tunnels||[]); } catch(e:any) { this.error.set(e.error||'Connection failed'); this.tunnels.set([]); }}
+  async refreshTunnels() { try { const r = await this.api.call('/api/tunnels/all'); this.tunnels.set(r.tunnels||[]); if (r.currentMachine) this.currentMachine.set(r.currentMachine); } catch(e:any) { this.error.set(e.error||'Connection failed'); this.tunnels.set([]); }}
   async _loadZones() { try { const r = await this.api.call('/api/zones'); this.zones.set(r.zones||[]); } catch {} }
 
   async recheckCloudflared() {
@@ -409,6 +472,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   async copyUrl(url:string) { try{await navigator.clipboard.writeText(url);this.toast.show('Copied!');}catch{this.toast.show('Copy failed',true);}}
   async showQr(url:string) { this.modals.kind.set('qr'); this.modals.qrData.set(url); try { this.modals.qrDataUrl.set(await QRCode.toDataURL(url,{width:240,margin:2,color:{dark:'#0F172A',light:'#ffffff'}})); } catch { this.modals.qrDataUrl.set(''); } }
   async toggleService(tunnelId:string,hostname:string) { if(this.actingTunnelId())return; this.actingTunnelId.set(tunnelId); this.loading.set(true); try { const t = this.tunnels().find(x=>x.tunnelId===tunnelId); const v = !(t?.serviceEnabled); await this.api.call('/api/tunnels/'+tunnelId+'/service','PUT',{enabled:v}); this.toast.show(v?'Auto-start enabled for '+hostname:'Auto-start disabled'); this.refreshTunnels(); } catch { this.toast.show('Error',true); } finally { this.loading.set(false); this.actingTunnelId.set(''); }}
+  async assignToThisMachine(tunnelId:string) { if(this.actingTunnelId())return; this.actingTunnelId.set(tunnelId); this.loading.set(true); try { const r = await this.api.call('/api/tunnels/'+tunnelId+'/assign-machine','POST'); this.toast.show('Assigned to '+(r.machineLabel||'this machine')); this.refreshTunnels(); } catch(e:any) { this.toast.show('Failed to assign: '+(e.error||e.message),true); } finally { this.loading.set(false); this.actingTunnelId.set(''); }}
   async saveNotes() { if(!this.editingNotes)return; this.loading.set(true); try { await this.api.call('/api/tunnels/'+this.editingNotes+'/notes','PUT',{notes:this.notesText,tags:this.selectedTags.join(',')}); this.toast.show('Saved'); this.editingNotes=null; this.refreshTunnels(); } catch { this.toast.show('Error',true); } finally { this.loading.set(false); }}
   togglePresetTag(tag:string) { const i=this.selectedTags.indexOf(tag); if(i>=0) this.selectedTags.splice(i,1); else { if(this.selectedTags.length>=5) return this.toast.show('Max 5 tags',true); this.selectedTags.push(tag); } this.selectedTags=[...this.selectedTags]; }
   addCustomTag() { const t=this.customTag.trim(); if(!t) return; if(this.selectedTags.length>=5) return this.toast.show('Max 5 tags',true); if(!this.selectedTags.includes(t)) this.selectedTags=[...this.selectedTags,t]; this.customTag=''; }
