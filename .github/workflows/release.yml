@@ -83,6 +83,14 @@ jobs:
           tar -czf "build/$ARCHIVE_NAME" -C build/linux/x64/release/bundle .
           echo "Created build/$ARCHIVE_NAME"
 
+      - name: Build Linux Headless Server / CLI (.tar.gz, .deb, .rpm)
+        run: |
+          chmod +x scripts/build_server.sh
+          bash scripts/build_server.sh tarball
+          bash scripts/build_server.sh deb
+          bash scripts/build_server.sh rpm
+          rm -f "build/cloudflare-manager-server-v${{ steps.versioning.outputs.version }}.tar.gz"
+
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -209,6 +217,10 @@ jobs:
               tar -xzf cloudflare-manager_*_linux_x64.tar.gz
               ./cloudflare_manager
               ```
+            - **Headless Server / CLI only** (no GUI dependencies):
+              - `.deb`: `sudo dpkg -i cloudflare-manager-server_*_amd64.deb`
+              - `.rpm`: `sudo dnf install cloudflare-manager-server-*.x86_64.rpm`
+              - `.tar.gz`: `cloudflare-manager-server-v*-linux-amd64.tar.gz`
 
             - **Commit**: `${{ github.sha }}`
             - **Date**: ${{ steps.versioning.outputs.date }}

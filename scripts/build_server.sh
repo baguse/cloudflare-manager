@@ -254,7 +254,8 @@ UNIT
 - Initial release
 SPEC
     rpmbuild -bb "$RPM_BUILD_ROOT/SPECS/$NAME.spec" 2>&1 | tail -3
-    echo "Done: $RPM_BUILD_ROOT/RPMS/$ARCH"
+    find "$RPM_BUILD_ROOT/RPMS" -name '*.rpm' -exec cp -v {} "$PROJECT_DIR/build/" \;
+    echo "Done: $PROJECT_DIR/build/"
     ;;
   *)
     cd "$PROJECT_DIR/build"
