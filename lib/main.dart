@@ -1021,7 +1021,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!existsRemotely) continue;
 
       final match = runningTunnels.where((t) => t.tunnelId == tunnelId).toList();
-      final pid = match.isNotEmpty ? match.first.pid : null;
+      if (match.isEmpty) continue;
+      final pid = match.first.pid;
       _watcher.watch(
         tunnelId: tunnelId,
         port: port,
