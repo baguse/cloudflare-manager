@@ -2884,6 +2884,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return null;
   }
 
+  bool _matchesMachineFilter({
+    required bool isThisMachine,
+    required String? effectiveOs,
+    required bool hasParsedMachine,
+    required bool isRunningLocally,
+  }) {
+    switch (_selectedMachineFilter) {
+      case 'this':
+        return isThisMachine;
+      case 'linux':
+        return effectiveOs == 'linux';
+      case 'macos':
+        return effectiveOs == 'macos';
+      case 'unassigned':
+        return !hasParsedMachine && !isRunningLocally;
+      default:
+        return true;
+    }
+  }
+
   List<Widget> _buildTunnelItems() {
     final List<Widget> items = [];
     final renderedPids = <int>{};
@@ -2891,6 +2911,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     for (var t in _remoteTunnels) {
       final String tunnelId = t['id'];
+      renderedTunnelIds.add(tunnelId);
       final String name = t['name'];
       final String status = t['status'] ?? 'unknown';
       final connections = t['connections'] as List? ?? [];
@@ -2921,13 +2942,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       }
 
-      if (_selectedMachineFilter == 'this' && !isThisMachine) {
-        continue;
-      } else if (_selectedMachineFilter == 'linux' && effectiveOs != 'linux') {
-        continue;
-      } else if (_selectedMachineFilter == 'macos' && effectiveOs != 'macos') {
-        continue;
-      } else if (_selectedMachineFilter == 'unassigned' && (parsedMachine != null || isRunningLocally)) {
+      if (!_matchesMachineFilter(
+        isThisMachine: isThisMachine,
+        effectiveOs: effectiveOs,
+        hasParsedMachine: parsedMachine != null,
+        isRunningLocally: isRunningLocally,
+      )) {
         continue;
       }
 
@@ -3033,6 +3053,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       }
       if (_selectedTunnelTag != null && _selectedTunnelTag!.isNotEmpty) continue;
+      final currentOs = Platform.operatingSystem.toLowerCase();
+      if (!_matchesMachineFilter(
+        isThisMachine: true,
+        effectiveOs: currentOs,
+        hasParsedMachine: false,
+        isRunningLocally: true,
+      )) {
+        continue;
+      }
 
       renderedPids.add(a.pid ?? a.process?.pid ?? -1);
       items.add(_buildTunnelRow(
@@ -3045,6 +3074,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         isLocal: true,
         tunnel: a,
+        isThisMachine: true,
       ));
     }
 
@@ -3054,6 +3084,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       final port = _pidToTunnelPort[t.pid];
       if (port == null) continue;
+
+      final currentOs = Platform.operatingSystem.toLowerCase();
+      if (!_matchesMachineFilter(
+        isThisMachine: true,
+        effectiveOs: currentOs,
+        hasParsedMachine: false,
+        isRunningLocally: true,
+      )) {
+        continue;
+      }
 
       if (_tunnelsSearchQuery.isNotEmpty) {
         final pidStr = t.pid.toString();
@@ -3091,6 +3131,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           isLocal: true,
           isConnected: true,
           pid: t.pid,
+          isThisMachine: true,
         ));
       }
     }
