@@ -1167,7 +1167,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
 
       final machine = MachineIdentity.current;
-      final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-$subdomain-$port';
+      final safeSub = MachineIdentity.sanitizeSegment(subdomain, maxLength: 32);
+      final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-${safeSub.isEmpty ? 'sub' : safeSub}-$port';
       final activeTunnel = ActiveTunnel(
         tunnelId: id,
         name: MachineIdentity.applyMachineSuffix(baseName, machine),

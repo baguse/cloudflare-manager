@@ -27,7 +27,8 @@ class TunnelOperations {
     final hostname = isApex ? zoneName : '$sub.$zoneName';
     final dnsRecordName = isApex ? zoneName : sub;
     final machine = await MachineIdentity.loadCurrent();
-    final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-$sub-$port';
+    final safeSub = MachineIdentity.sanitizeSegment(sub, maxLength: 32);
+    final baseName = isApex ? 'tunnel-root-$port' : 'tunnel-${safeSub.isEmpty ? 'sub' : safeSub}-$port';
     final tunnelName = MachineIdentity.applyMachineSuffix(baseName, machine);
     final proto = protocol.toLowerCase().trim().replaceAll('://', '');
 
