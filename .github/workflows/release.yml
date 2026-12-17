@@ -18,8 +18,16 @@ permissions:
 
 jobs:
   build-linux:
-    name: Build Linux Packages (.deb, .rpm, .tar.gz)
-    runs-on: ubuntu-22.04
+    name: Build Linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout repository
@@ -80,8 +88,8 @@ jobs:
 
       - name: Build .tar.gz Archive
         run: |
-          ARCHIVE_NAME="cloudflare-manager_${{ steps.versioning.outputs.version }}_linux_x64.tar.gz"
-          tar -czf "build/$ARCHIVE_NAME" -C build/linux/x64/release/bundle .
+          ARCHIVE_NAME="cloudflare-manager_${{ steps.versioning.outputs.version }}_linux_${{ matrix.arch }}.tar.gz"
+          tar -czf "build/$ARCHIVE_NAME" -C "build/linux/${{ matrix.arch }}/release/bundle" .
           echo "Created build/$ARCHIVE_NAME"
 
       - name: Build Linux Headless Server / CLI (.tar.gz, .deb, .rpm)
@@ -94,7 +102,7 @@ jobs:
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-artifacts
+          name: linux-artifacts-${{ matrix.arch }}
           path: |
             build/*.deb
             build/*.rpm
@@ -193,7 +201,7 @@ jobs:
           body: |
             ### 🌐 Cloudflare Manager Release ${{ steps.versioning.outputs.tag }}
 
-            Automated release build for **macOS (Apple Silicon)** and **Linux (x86_64)**.
+            Automated release build for **macOS (Apple Silicon)** and **Linux (`x86_64 / amd64` & `aarch64 / arm64`)**.
 
             #### macOS:
             - **Desktop App (`.dmg`)**: Drag `Cloudflare Manager.app` to `Applications`.
@@ -226,3 +234,17 @@ jobs:
             - **Date**: ${{ steps.versioning.outputs.date }}
           files: release-artifacts/*
           make_latest: true
+
+      - name: Publish packages to RepoDock
+        if: ${{ env.HAS_REPODOCK_TOKEN == 'true' }}
+        env:
+          HAS_REPODOCK_TOKEN: ${{ secrets.REPODOCK_TOKEN != '' }}
+        uses: R3poDock/publish-action@v1
+        with:
+          api-url: https://api-repodock.baguse.my.id
+          token: ${{ secrets.REPODOCK_TOKEN }}
+          repository: baguse/cloudflare-manager
+          files: |
+            release-artifacts/*.deb
+            release-artifacts/*.rpm
+          channel: stable

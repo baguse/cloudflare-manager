@@ -3,14 +3,22 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && cd .. && pwd)"
 
-BUILD_DIR="$PROJECT_DIR/build/linux/x64/release/bundle"
+UNAME_M=$(uname -m)
+if [ "$UNAME_M" = "arm64" ] || [ "$UNAME_M" = "aarch64" ]; then
+  FLUTTER_ARCH="arm64"
+  ARCH="arm64"
+else
+  FLUTTER_ARCH="x64"
+  ARCH="amd64"
+fi
+
+BUILD_DIR="$PROJECT_DIR/build/linux/$FLUTTER_ARCH/release/bundle"
 DEB_ROOT="$PROJECT_DIR/build/deb"
 DEB_CONTROL="$DEB_ROOT/DEBIAN"
 DEB_OUT="$PROJECT_DIR/build"
 VERSION=$(grep '^version:' "$PROJECT_DIR/pubspec.yaml" | awk '{print $2}' | tr -d '"')
 BINARY=$(grep '^name:' "$PROJECT_DIR/pubspec.yaml" | awk '{print $2}')
 NAME="cloudflare-manager"
-ARCH="amd64"
 
 echo "=== Building Flutter Linux release ==="
 cd "$PROJECT_DIR"
