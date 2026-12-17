@@ -258,6 +258,8 @@ class TunnelServiceManager {
 
   Future<List<String>> _macosExecArgs() async {
     final exe = Platform.resolvedExecutable;
+    final exeDir = exe.contains('/') ? exe.substring(0, exe.lastIndexOf('/')) : '';
+    final bundledServer = '$exeDir/cloudflare-manager-server';
     final scriptUri = Platform.script;
     final scriptPath = scriptUri.toFilePath();
     final projectDir = scriptPath.contains('/lib/')
@@ -265,8 +267,13 @@ class TunnelServiceManager {
         : Directory.current.path;
     final cliScript = '$projectDir/bin/cloudflare_manager.dart';
     const installedBinary = '/usr/local/lib/cloudflare-manager/cloudflare_manager';
+    const installedServer = '/usr/local/lib/cloudflare-manager/cloudflare-manager-server';
 
-    if (await File(installedBinary).exists()) {
+    if (exeDir.isNotEmpty && await File(bundledServer).exists()) {
+      return [bundledServer, 'daemon', 'start'];
+    } else if (await File(installedServer).exists()) {
+      return [installedServer, 'daemon', 'start'];
+    } else if (await File(installedBinary).exists()) {
       return [installedBinary, 'daemon', 'start'];
     } else if (await File(cliScript).exists()) {
       final dartExe = await _findDart();

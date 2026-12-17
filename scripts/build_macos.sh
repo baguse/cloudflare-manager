@@ -98,14 +98,48 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
+# Bundle headless pure-Dart daemon binary into Contents/MacOS/cloudflare-manager-server
+SERVER_BIN="build/server_build/cloudflare-manager-server"
+if [ "$SKIP_FLUTTER_BUILD" = false ] && [ -x "scripts/build_server.sh" ] && command -v dart &>/dev/null; then
+  echo "[4/6] Compiling headless daemon binary (cloudflare-manager-server)..."
+  (
+    mkdir -p build/server_build
+    cat > build/server_build/pubspec.yaml << 'PUBSPEC'
+name: cfm_server
+publish_to: none
+environment:
+  sdk: ^3.0.0
+dependencies:
+  http: ^1.0.0
+  crypto: ^3.0.0
+  uuid: ^4.0.0
+  args: ^2.6.0
+PUBSPEC
+    cat > build/server_build/main.dart << 'DART'
+import '../../lib/daemon/server_main.dart' as s;
+void main(List<String> args) => s.main(args);
+DART
+    cd build/server_build
+    dart pub get > /dev/null 2>&1
+    dart compile exe main.dart -o cloudflare-manager-server > /dev/null
+  )
+fi
+if [ -f "$SERVER_BIN" ]; then
+  echo "  Bundling cloudflare-manager-server into .app/Contents/MacOS..."
+  cp "$SERVER_BIN" "${APP_PATH}/Contents/MacOS/cloudflare-manager-server"
+  chmod +x "${APP_PATH}/Contents/MacOS/cloudflare-manager-server"
+else
+  echo "  WARNING: $SERVER_BIN not found; daemon will fall back to GUI binary."
+fi
+
 # Bundle web dashboard into Contents/Resources/web/dist/browser
 if [ -d "web/dist/browser" ]; then
-  echo "[4/6] Bundling web dashboard into .app Resources..."
+  echo "  Bundling web dashboard into .app Resources..."
   mkdir -p "${APP_PATH}/Contents/Resources/web/dist/browser"
   rm -rf "${APP_PATH}/Contents/Resources/web/dist/browser/"*
   cp -r web/dist/browser/* "${APP_PATH}/Contents/Resources/web/dist/browser/"
 else
-  echo "[4/6] Web dist not found at web/dist/browser (skipping bundle)."
+  echo "  Web dist not found at web/dist/browser (skipping bundle)."
 fi
 
 APP_SIZE=$(du -sh "$APP_PATH" | cut -f1)
