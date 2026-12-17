@@ -604,8 +604,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<CapturedRequest>? _inspectorSub;
   final TunnelWatcher _watcher = TunnelWatcher();
   StreamSubscription<WatcherEvent>? _watcherSub;
+  StreamSubscription<void>? _showWindowSub;
   bool _isLoadingPorts = true;
   bool _isLoadingRemoteTunnels = false;
+  bool _isFetchingTunnels = false;
+  int _hiddenRefreshTick = 0;
   bool _isCloudflaredInstalled = false;
   Timer? _refreshTimer;
   Timer? _connectivityTimer;
@@ -640,6 +643,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     TrayService.instance.init();
+    _showWindowSub = TrayService.instance.onShowWindow.listen((_) {
+      _fetchPorts();
+      _fetchRemoteTunnels(silent: true);
+      _checkDaemonStatus();
+      _checkTunnelConnectivity(silent: true);
+    });
     _checkCloudflared();
     _checkDaemonStatus();
     _fetchPorts();
@@ -648,12 +657,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadPortRange();
     RateAlertService.instance.loadAlerts().then((_) => RateAlertService.instance.startChecker());
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
+      final visible = WindowManager.instance.getCurrent()?.isVisible ?? true;
+      if (!visible) {
+        // When hidden in tray, only do lightweight port scan every 30s for auto-bind notifications
+        _hiddenRefreshTick++;
+        if (_hiddenRefreshTick % 3 == 0) {
+          _fetchPorts();
+        }
+        return;
+      }
       _fetchPorts();
-      _fetchRemoteTunnels();
+      _fetchRemoteTunnels(silent: true);
       _checkDaemonStatus();
     });
     _connectivityTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
-      _checkTunnelConnectivity();
+      final visible = WindowManager.instance.getCurrent()?.isVisible ?? true;
+      if (!visible) return;
+      _checkTunnelConnectivity(silent: true);
     });
 
     _portsSearchController.addListener(() {
@@ -774,6 +794,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _showWindowSub?.cancel();
     _refreshTimer?.cancel();
     _connectivityTimer?.cancel();
     RateAlertService.instance.dispose();
@@ -808,11 +829,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  Future<void> _fetchRemoteTunnels() async {
-    setState(() => _isLoadingRemoteTunnels = true);
+  Future<void> _fetchRemoteTunnels({bool silent = false}) async {
+    if (_isFetchingTunnels) return;
+    _isFetchingTunnels = true;
+    if (!silent) {
+      setState(() => _isLoadingRemoteTunnels = true);
+    }
 
-    final ports = await PortScanner.getOpenPorts();
-    final portByNumber = {for (final p in ports) p.port: p};
+    try {
+      final ports = _openPorts.isNotEmpty && silent
+          ? _openPorts
+          : await PortScanner.getOpenPorts();
+      final portByNumber = {for (final p in ports) p.port: p};
 
     final runningTunnels = await CloudflaredService.getRunningTunnels();
     final resolvedPorts = await CloudflaredService.resolveLocalPorts(runningTunnels);
@@ -860,27 +888,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     } catch (_) {}
 
-    final tunnels = await CloudflareService.listTunnels();
+      final tunnels = await CloudflareService.listTunnels();
 
-    final Map<String, Map<String, String>> configs = {};
-    for (var t in tunnels) {
-      final id = t['id'] as String;
-      final config = await CloudflareService.getTunnelConfig(id);
-      if (config != null) {
-        try {
-          final ingress = config['config']?['ingress'] as List?;
-          if (ingress != null && ingress.isNotEmpty) {
-            final first = ingress.first as Map<String, dynamic>;
-            configs[id] = {
-              'hostname': first['hostname'] ?? '',
-              'service': first['service'] ?? '',
-            };
-          }
-        } catch (e) {
-          // skip
+      final Map<String, Map<String, String>> configs = {};
+      final idsToFetch = <String>[];
+      for (final t in tunnels) {
+        final id = t['id'] as String;
+        final existing = _tunnelConfigs[id];
+        if (silent && existing != null && (existing['hostname']?.isNotEmpty == true || existing['service']?.isNotEmpty == true)) {
+          configs[id] = {
+            if (existing['hostname'] != null) 'hostname': existing['hostname']!,
+            if (existing['service'] != null) 'service': existing['service']!,
+          };
+        } else {
+          idsToFetch.add(id);
         }
       }
-    }
+
+      if (idsToFetch.isNotEmpty) {
+        final fetchedConfigs = await Future.wait(
+          idsToFetch.map((id) async => MapEntry(id, await CloudflareService.getTunnelConfig(id))),
+        );
+        for (final entry in fetchedConfigs) {
+          final config = entry.value;
+          if (config != null) {
+            try {
+              final ingress = config['config']?['ingress'] as List?;
+              if (ingress != null && ingress.isNotEmpty) {
+                final first = ingress.first as Map<String, dynamic>;
+                configs[entry.key] = {
+                  'hostname': first['hostname'] ?? '',
+                  'service': first['service'] ?? '',
+                };
+              }
+            } catch (_) {}
+          }
+        }
+      }
 
     final pidToLabel = <int, String>{};
     for (final t in runningTunnels) {
@@ -906,22 +950,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (enabled) configs[id]!['serviceEnabled'] = 'true';
     }
 
-    if (mounted) {
-      setState(() {
-        _openPorts = ports;
-        _isLoadingPorts = false;
-        _remoteTunnels = tunnels;
-        _tunnelConfigs = configs;
-        _tunnelLocalProcess = tunnelLocalProcess;
-        _pidToLocalProcess = pidToLocalProcess;
-        _pidToTunnelPort = pidToTunnelPort;
-        _pidToTunnelLabel = pidToLabel;
-        _runningTunnels = runningTunnels;
-        _isLoadingRemoteTunnels = false;
-      });
+      if (mounted) {
+        setState(() {
+          _openPorts = ports;
+          _isLoadingPorts = false;
+          _remoteTunnels = tunnels;
+          _tunnelConfigs = configs;
+          _tunnelLocalProcess = tunnelLocalProcess;
+          _pidToLocalProcess = pidToLocalProcess;
+          _pidToTunnelPort = pidToTunnelPort;
+          _pidToTunnelLabel = pidToLabel;
+          _runningTunnels = runningTunnels;
+          _isLoadingRemoteTunnels = false;
+        });
+      }
+      await _syncWatchedTunnels();
+      _checkTunnelConnectivity(silent: silent);
+    } finally {
+      _isFetchingTunnels = false;
+      if (!silent && _isLoadingRemoteTunnels && mounted) {
+        setState(() => _isLoadingRemoteTunnels = false);
+      }
     }
-    await _syncWatchedTunnels();
-    _checkTunnelConnectivity();
   }
 
   List<String> _collectHealthCheckUrls() {
@@ -939,11 +989,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return urls.toList();
   }
 
-  Future<void> _checkTunnelConnectivity() async {
+  Future<void> _checkTunnelConnectivity({bool silent = false}) async {
     if (_isCheckingHealth) return;
     final urls = _collectHealthCheckUrls();
     if (urls.isEmpty) return;
-    setState(() => _isCheckingHealth = true);
+    if (!silent) {
+      setState(() => _isCheckingHealth = true);
+    }
     final results = await TunnelHealthChecker.checkAll(urls);
     if (mounted) {
       setState(() {
