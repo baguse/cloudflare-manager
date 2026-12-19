@@ -411,8 +411,8 @@ class HttpApiServer {
   Future<void> _handleListAllTunnels(HttpResponse response) async {
     final daemonResult = await _ipc('tunnel_list');
     final daemonTunnels = (daemonResult['tunnels'] as List?)?.cast<Map<String,dynamic>>() ?? [];
-    final cfConfigs = await CloudflareService.fetchAllTunnelConfigs();
     final cfTunnels = await CloudflareService.listTunnels();
+    final cfConfigs = await CloudflareService.fetchAllTunnelConfigs(tunnels: cfTunnels);
     final cfById = <String, Map<String, dynamic>>{
       for (final t in cfTunnels)
         if (t['id'] is String) t['id'] as String: t,
@@ -479,8 +479,8 @@ class HttpApiServer {
         state = 'inactive';
         source = 'cloudflare';
       }
-      if (port == 0 && serviceStr.contains(':')) {
-        port = int.tryParse(serviceStr.split(':').last) ?? 0;
+      if (port == 0 && serviceStr.contains('://')) {
+        port = Uri.tryParse(serviceStr)?.port ?? 0;
       }
       final isRunningLocally = localProc != null;
       final isThisMachine = isRunningLocally || currentMachine.matchesParsed(parsedMachine);

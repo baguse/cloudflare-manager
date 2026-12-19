@@ -234,20 +234,31 @@ class CloudflareService {
     return [];
   }
 
-  // Fetch hostname/service from ingress config for all tunnels
-  static Future<Map<String, Map<String, String>>> fetchAllTunnelConfigs() async {
+  // Fetch hostname/service from ingress config for all tunnels concurrently
+  static Future<Map<String, Map<String, String>>> fetchAllTunnelConfigs({
+    List<Map<String, dynamic>>? tunnels,
+  }) async {
     final result = <String, Map<String, String>>{};
-    final tunnels = await listTunnels();
-    for (final t in tunnels) {
-      final id = t['id'] as String? ?? '';
-      final cfg = await getTunnelConfig(id);
-      if (cfg != null) {
+    final list = tunnels ?? await listTunnels();
+    final entries = await Future.wait(
+      list.map((t) async {
+        final id = t['id'] as String? ?? '';
+        if (id.isEmpty) return null;
+        final cfg = await getTunnelConfig(id);
+        if (cfg == null) return null;
         final ingress = cfg['config']?['ingress'] as List?;
         if (ingress != null && ingress.isNotEmpty) {
           final first = ingress.first as Map<String, dynamic>;
-          result[id] = {'hostname': first['hostname'] ?? '', 'service': first['service'] ?? ''};
+          return MapEntry(id, {
+            'hostname': (first['hostname'] as String?) ?? '',
+            'service': (first['service'] as String?) ?? '',
+          });
         }
-      }
+        return null;
+      }),
+    );
+    for (final e in entries) {
+      if (e != null) result[e.key] = e.value;
     }
     return result;
   }
