@@ -382,6 +382,16 @@ $argsXml
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>8192</integer>
+    </dict>
     <key>StandardOutPath</key>
     <string>/tmp/$_serviceName.log</string>
     <key>StandardErrorPath</key>

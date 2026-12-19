@@ -47,16 +47,19 @@ class TunnelRunner {
     if (_state == TunnelRunState.running) return;
     _explicitlyStopped = false;
     _state = TunnelRunState.starting;
+    _healthTimer?.cancel();
+    _healthTimer = null;
 
     try {
-      _stdoutSub?.cancel();
-      _stderrSub?.cancel();
+      await _stdoutSub?.cancel();
+      await _stderrSub?.cancel();
       final cloudflared = await _findCloudflared();
       if (token != null) {
         await CloudflaredService.writeCredentialsFile(token!);
       }
       final args = ['tunnel', '--no-autoupdate', 'run', tunnelId];
       _process = await Process.start(cloudflared, args);
+      _process!.stdin.close().catchError((_) {});
 
       _state = TunnelRunState.running;
       _startedAt = DateTime.now();
@@ -79,6 +82,8 @@ class TunnelRunner {
       });
 
       _process!.exitCode.then((code) {
+        _healthTimer?.cancel();
+        _healthTimer = null;
         if (_explicitlyStopped) return;
         if (_state == TunnelRunState.running) {
           _state = TunnelRunState.crashed;
@@ -95,6 +100,8 @@ class TunnelRunner {
 
       _startHealthCheck();
     } catch (e) {
+      _healthTimer?.cancel();
+      _healthTimer = null;
       _state = TunnelRunState.crashed;
       onEvent(DaemonEvent(
         type: DaemonEventType.tunnelCrashed,
@@ -162,6 +169,7 @@ class TunnelRunner {
   }
 
   void _startHealthCheck() {
+    _healthTimer?.cancel();
     _healthTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
       if (_explicitlyStopped) return;
       if (_process != null && _state == TunnelRunState.running) {
@@ -169,6 +177,8 @@ class TunnelRunner {
           final result = await Process.run('kill', ['-0', '${_process!.pid}']);
           if (result.exitCode != 0) throw ProcessException('kill', ['-0', '${_process!.pid}']);
         } catch (_) {
+          _healthTimer?.cancel();
+          _healthTimer = null;
           if (_explicitlyStopped) return;
           _state = TunnelRunState.crashed;
           onEvent(DaemonEvent(

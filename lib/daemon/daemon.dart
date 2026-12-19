@@ -202,11 +202,15 @@ class CloudflareDaemon {
 
     _ipcServer!.listen((client) {
       _ipcClients.add(client);
-      client.done.catchError((_) => _ipcClients.remove(client));
+      void closeClient() {
+        _ipcClients.remove(client);
+        try { client.destroy(); } catch (_) {}
+      }
+      client.done.catchError((_) => closeClient());
       client.listen(
         (data) => _handleIpcMessage(client, utf8.decode(data)),
-        onDone: () => _ipcClients.remove(client),
-        onError: (_) => _ipcClients.remove(client),
+        onDone: closeClient,
+        onError: (_) => closeClient(),
         cancelOnError: true,
       );
     });
