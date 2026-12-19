@@ -73,13 +73,15 @@ class TunnelRunner {
         port: port,
       ));
 
-      _stdoutSub = _process!.stdout.transform(utf8.decoder).listen((data) {
-        _addLog(data);
-      });
+      _stdoutSub = _process!.stdout.listen(
+        (data) => _addLog(utf8.decode(data, allowMalformed: true)),
+        onError: (_) {},
+      );
 
-      _stderrSub = _process!.stderr.transform(utf8.decoder).listen((data) {
-        _addLog(data);
-      });
+      _stderrSub = _process!.stderr.listen(
+        (data) => _addLog(utf8.decode(data, allowMalformed: true)),
+        onError: (_) {},
+      );
 
       _process!.exitCode.then((code) {
         _healthTimer?.cancel();

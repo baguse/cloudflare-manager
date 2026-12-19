@@ -202,13 +202,23 @@ class CloudflareDaemon {
 
     _ipcServer!.listen((client) {
       _ipcClients.add(client);
+      var buffer = '';
       void closeClient() {
         _ipcClients.remove(client);
         try { client.destroy(); } catch (_) {}
       }
       client.done.catchError((_) => closeClient());
       client.listen(
-        (data) => _handleIpcMessage(client, utf8.decode(data)),
+        (data) {
+          buffer += utf8.decode(data, allowMalformed: true);
+          final lines = buffer.split('\n');
+          buffer = lines.removeLast();
+          for (final line in lines) {
+            if (line.trim().isNotEmpty) {
+              _handleIpcMessage(client, line);
+            }
+          }
+        },
         onDone: closeClient,
         onError: (_) => closeClient(),
         cancelOnError: true,

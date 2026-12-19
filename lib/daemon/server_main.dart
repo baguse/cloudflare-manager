@@ -230,6 +230,16 @@ $argsXml
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>8192</integer>
+    </dict>
     <key>StandardOutPath</key>
     <string>/tmp/cloudflare-manager-server.log</string>
     <key>StandardErrorPath</key>
