@@ -143,6 +143,10 @@ class TunnelServiceManager {
       _log('[svc] installService: execArgs=$execArgs');
       await File(_serviceFilePath).writeAsString(_macosPlistContent(execArgs));
       final domain = await _domain;
+      // Ensure server LaunchAgent doesn't conflict on port 9845 / IPC socket
+      if (await File(_serverServiceFilePath).exists()) {
+        await Process.run('launchctl', ['bootout', '$domain/$_serverServiceLabel']);
+      }
       await Process.run('launchctl', ['bootout', '$domain/$_serviceLabel']);
       await Future.delayed(const Duration(milliseconds: 300));
       final bootResult = await Process.run('launchctl', ['bootstrap', domain, _serviceFilePath]);

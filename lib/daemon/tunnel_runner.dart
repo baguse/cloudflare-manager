@@ -172,13 +172,11 @@ class TunnelRunner {
 
   void _startHealthCheck() {
     _healthTimer?.cancel();
-    _healthTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
+    _healthTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_explicitlyStopped) return;
       if (_process != null && _state == TunnelRunState.running) {
-        try {
-          final result = await Process.run('kill', ['-0', '${_process!.pid}']);
-          if (result.exitCode != 0) throw ProcessException('kill', ['-0', '${_process!.pid}']);
-        } catch (_) {
+        final alive = Process.killPid(_process!.pid, ProcessSignal.sigcont);
+        if (!alive) {
           _healthTimer?.cancel();
           _healthTimer = null;
           if (_explicitlyStopped) return;

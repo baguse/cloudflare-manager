@@ -251,6 +251,7 @@ $argsXml
     final uid = uidResult.stdout.toString().trim().isNotEmpty ? uidResult.stdout.toString().trim() : '501';
     final domain = 'gui/$uid';
 
+    await Process.run('launchctl', ['bootout', '$domain/com.cloudflare.manager.daemon']);
     await Process.run('launchctl', ['bootout', '$domain/com.cloudflare.manager.server']);
     await Process.run('launchctl', ['unload', '-w', file.path]);
     final bootResult = await Process.run('launchctl', ['bootstrap', domain, file.path]);
@@ -299,6 +300,7 @@ Future<void> _uninstallService(String home) async {
     final uid = uidResult.stdout.toString().trim().isNotEmpty ? uidResult.stdout.toString().trim() : '501';
     final domain = 'gui/$uid';
 
+    await Process.run('launchctl', ['bootout', '$domain/com.cloudflare.manager.daemon']);
     await Process.run('launchctl', ['bootout', '$domain/com.cloudflare.manager.server']);
     final file = File('$home/Library/LaunchAgents/com.cloudflare.manager.server.plist');
     if (await file.exists()) {

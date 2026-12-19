@@ -76,7 +76,7 @@ class HttpApiServer {
   void broadcastEvent(DaemonEvent event) {
     final json = jsonEncode(event.toJson());
     final dead = <WebSocket>[];
-    for (final ws in _wsClients) {
+    for (final ws in List<WebSocket>.from(_wsClients)) {
       try { ws.add(json); } catch (_) { dead.add(ws); }
     }
     _wsClients.removeWhere((w) => dead.contains(w));
