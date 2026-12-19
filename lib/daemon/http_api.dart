@@ -112,7 +112,7 @@ class HttpApiServer {
   void _handleRequest(HttpRequest request) async {
     // CORS preflight
     if (request.method == 'OPTIONS') {
-      _corsHeaders(request.response);
+      _corsHeaders(request.response, request: request);
       request.response.statusCode = 204;
       request.response.close();
       return;
@@ -127,7 +127,8 @@ class HttpApiServer {
     // Setup mode: only serve setup page (no auth, no dashboard)
     if (setupMode) {
       if (method == 'GET' && (routePath == '/' || routePath == '/index.html')) {
-        _serveSetupPage(request.response);
+        final isLoopback = request.connectionInfo?.remoteAddress.isLoopback == true;
+        _serveSetupPage(request.response, showApiKey: isLoopback);
         return;
       }
       if (method == 'POST' && routePath == '/setup') {
@@ -778,7 +779,14 @@ class HttpApiServer {
       final f = File('${src.path}/${entry.key}');
       if (await f.exists()) backup[entry.value] = json.decode(await f.readAsString());
     }
-    if (includeSecrets && password != null) {
+    if (!includeSecrets || password == null || password.isEmpty) {
+      // Never export plaintext API token without encryption + includeSecrets
+      final settings = backup['app_settings'];
+      if (settings is Map<String, dynamic>) {
+        settings.remove(CloudflareService.tokenKey);
+      }
+    }
+    if (includeSecrets && password != null && password.isNotEmpty) {
       final creds = <String, dynamic>{};
       await for (final f in src.list()) {
         final name = f.path.split('/').last;
@@ -929,6 +937,7 @@ class HttpApiServer {
   // ---- Settings ----
 
   Future<void> _handleGetSettings(HttpResponse response) async {
+    final stored = await AppStorage.instance.readAll();
     final data = <String, dynamic>{};
     final home = Platform.environment['HOME'] ?? '/tmp';
     for (final key in [
@@ -939,12 +948,14 @@ class HttpApiServer {
       'close_to_tray',
       'auto_start',
       'theme_mode',
-      CloudflareService.tokenKey,
       CloudflareService.accountIdKey,
       MachineIdentity.machineAliasKey,
     ]) {
-      data[key] = await AppStorage.instance.read(key: key);
+      data[key] = stored[key]?.toString();
     }
+    final rawToken = stored[CloudflareService.tokenKey]?.toString();
+    data['cf_api_token'] = '';
+    data['cf_api_token_configured'] = rawToken != null && rawToken.isNotEmpty;
     final currentMachine = await MachineIdentity.loadCurrent();
     data['default_machine_label'] = '${Platform.operatingSystem}-${MachineIdentity.sanitizeSegment(Platform.localHostname)}';
     data['current_machine_suffix'] = currentMachine.suffix;
@@ -1046,7 +1057,7 @@ class HttpApiServer {
       contentType = 'application/json';
     }
     request.response.headers.contentType = ContentType.parse(contentType);
-    request.response.headers.set('Access-Control-Allow-Origin', '*');
+    _corsHeaders(request.response, request: request);
     request.response.write(content);
     request.response.close();
   }
@@ -1062,7 +1073,8 @@ class HttpApiServer {
   }
 
   Future<void> _handleSaveTunnelNotes(String tunnelId, HttpRequest request) async {
-    final body = json.decode(await utf8.decodeStream(request));
+    final body = await _parseBody(request);
+    if (body == null) return;
     final notes = body['notes'] as String?;
     final tags = body['tags'] as String?;
     await CloudflaredService.saveTunnelNotes(tunnelId, notes: notes, tags: tags);
@@ -1235,13 +1247,25 @@ class HttpApiServer {
     response.close();
   }
 
-  void _corsHeaders(HttpResponse response) {
-    response.headers.set('Access-Control-Allow-Origin', '*');
+  void _corsHeaders(HttpResponse response, {HttpRequest? request}) {
+    final origin = request?.headers.value('origin');
+    if (origin != null &&
+        (origin.startsWith('http://localhost') ||
+            origin.startsWith('http://127.0.0.1') ||
+            origin.startsWith('https://localhost') ||
+            origin.startsWith('https://127.0.0.1'))) {
+      response.headers.set('Access-Control-Allow-Origin', origin);
+      response.headers.set('Vary', 'Origin');
+    }
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     response.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   }
 
-  void _serveSetupPage(HttpResponse response) {
+  void _serveSetupPage(HttpResponse response, {bool showApiKey = true}) {
+    final apiKeySection = showApiKey
+        ? '<div class="mono" id="apiKey">$_apiKey</div>'
+        : '<div class="mono" id="apiKey">Hidden for remote connections — run <code>cloudflare-manager api-key</code> on the host</div><input id="manualKey" placeholder="Paste API key from host terminal" style="margin-top:8px">';
+    final keyExpr = showApiKey ? jsonEncode(_apiKey) : "(document.getElementById('manualKey')?.value||'').trim()";
     final html = '''
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Cloudflare Manager — Setup</title>
@@ -1265,7 +1289,7 @@ input:focus{border-color:var(--accent);outline:none}
 <h1>⚡ Cloudflare Manager</h1>
 <p class="sub">First-run setup — your API key has been auto-generated. Configure your Cloudflare credentials to get started.</p>
 <label>API Key (auto-generated — copy this now)</label>
-<div class="mono" id="apiKey">$_apiKey</div>
+$apiKeySection
 <label>cloudflared Binary Status</label>
 <div id="cfStatus" style="font-size:12px;display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:6px;background:var(--bg);margin-top:4px;">
   <span style="color:var(--muted)">Checking cloudflared...</span>
@@ -1295,7 +1319,7 @@ async function submit(){
  const btn=document.querySelector('.btn');
  btn.disabled=true;btn.textContent='Saving…';
  try{
-   const r=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+${jsonEncode(_apiKey)}},
+   const r=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+$keyExpr},
     body:JSON.stringify({port:document.getElementById('port').value,token:document.getElementById('token').value,accountId:document.getElementById('accountId').value})});
   const d=await r.json();
   if(!d.ok) throw new Error(d.error||'Unknown error');

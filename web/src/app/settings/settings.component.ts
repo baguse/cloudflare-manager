@@ -12,7 +12,7 @@ import { ToastService } from '../toast.service';
     <div class="page-header"><h1>Settings</h1></div>
     <div class="card"><h3 class="section-title">Cloudflare API Credentials</h3><p class="section-desc">Enter your Cloudflare API credentials to manage tunnels.</p>
       <div class="setting-row"><span>Cloudflare Account ID</span><input class="input" [(ngModel)]="settings['cf_account_id']" style="width:320px" placeholder="Account ID"></div>
-      <div class="setting-row"><span>Cloudflare API Token</span><input class="input" [(ngModel)]="settings['cf_api_token']" style="width:320px" placeholder="API Token" type="password"></div>
+      <div class="setting-row"><span>Cloudflare API Token</span><input class="input" [(ngModel)]="settings['cf_api_token']" style="width:320px" [placeholder]="settings['cf_api_token_configured'] ? 'Saved (leave blank to keep)' : 'API Token'" type="password"></div>
       <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-ghost btn-sm" (click)="verifyCloudflareCredentials()"><span class="material-icons" style="font-size:16px">verified_user</span> Verify Cloudflare Token</button>
         @if (cfVerifyStatus) {
