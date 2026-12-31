@@ -641,15 +641,31 @@ class HttpApiServer {
   }
 
   Future<void> _handleCreateWebhook(HttpRequest request) async {
-    final body = json.decode(await utf8.decodeStream(request));
+    final body = await _parseBody(request);
+    if (body == null) return;
     final cfg = WebhookConfig.fromJson(body);
+    if (cfg.type == WebhookType.http) {
+      final err = WebhookService.validateWebhookUrl(cfg.url);
+      if (err != null) {
+        _jsonResponse(request.response, 400, {'ok': false, 'error': err});
+        return;
+      }
+    }
     await WebhookService.instance.addWebhook(cfg);
     _jsonResponse(request.response, 201, {'ok': true, 'id': cfg.id});
   }
 
   Future<void> _handleUpdateWebhook(String id, HttpRequest request) async {
-    final body = json.decode(await utf8.decodeStream(request));
+    final body = await _parseBody(request);
+    if (body == null) return;
     final cfg = WebhookConfig.fromJson({...body, 'id': id});
+    if (cfg.type == WebhookType.http) {
+      final err = WebhookService.validateWebhookUrl(cfg.url);
+      if (err != null) {
+        _jsonResponse(request.response, 400, {'ok': false, 'error': err});
+        return;
+      }
+    }
     await WebhookService.instance.updateWebhook(cfg);
     _jsonResponse(request.response, 200, {'ok': true});
   }

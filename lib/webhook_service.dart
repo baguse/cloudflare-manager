@@ -259,6 +259,23 @@ class WebhookService {
     }
   }
 
+  /// Validate webhook URL against SSRF (blocks non-HTTP(S), link-local/metadata IPs).
+  static String? validateWebhookUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return 'Missing webhook URL';
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      return 'Webhook URL must be a valid http:// or https:// URL';
+    }
+    final host = uri.host.toLowerCase();
+    if (host == 'metadata.google.internal' ||
+        host == '169.254.169.254' ||
+        host.startsWith('169.254.') ||
+        host == '0.0.0.0') {
+      return 'Webhook URL points to a blocked metadata/link-local address';
+    }
+    return null;
+  }
+
   Future<void> _executeHttpWebhook(
     WebhookConfig webhook,
     DaemonEvent event,
@@ -266,20 +283,31 @@ class WebhookService {
     String logId,
     DateTime startTime,
   ) async {
-    if (webhook.url == null || webhook.method == null) {
-      _debugLog('HTTP webhook missing url or method');
+    final urlError = validateWebhookUrl(webhook.url);
+    if (urlError != null || webhook.method == null) {
+      _debugLog('HTTP webhook invalid: ${urlError ?? "missing method"}');
       await _addLog(WebhookLog(
         id: logId,
         webhookId: webhook.id,
         webhookName: webhook.name,
         trigger: trigger,
         status: WebhookLogStatus.failed,
-        error: 'Missing URL or method',
+        error: urlError ?? 'Missing URL or method',
       ));
       return;
     }
 
     final uri = Uri.parse(webhook.url!);
+    try {
+      final addrs = await InternetAddress.lookup(uri.host).timeout(const Duration(seconds: 3));
+      for (final a in addrs) {
+        if (a.isLinkLocal || a.address == '169.254.169.254' || a.address == '0.0.0.0') {
+          throw Exception('Blocked webhook target IP: ${a.address}');
+        }
+      }
+    } catch (e) {
+      if (e.toString().contains('Blocked webhook target IP')) rethrow;
+    }
     final method = webhook.method!;
     final headers = Map<String, String>.from(webhook.headers ?? {});
     
