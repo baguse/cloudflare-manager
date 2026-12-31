@@ -38,12 +38,9 @@ class WebhookService {
     final ts = DateTime.now().toIso8601String();
     final line = '[$ts] $message';
     print(line);
-    try {
-      if (!_debugLogFile.parent.existsSync()) {
-        _debugLogFile.parent.createSync(recursive: true);
-      }
-      _debugLogFile.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
-    } catch (_) {}
+    _debugLogFile.parent.create(recursive: true).then((_) {
+      return _debugLogFile.writeAsString('$line\n', mode: FileMode.append);
+    }).catchError((_) => _debugLogFile);
   }
 
   Stream<List<WebhookLog>> get logsStream => _logsController.stream;
