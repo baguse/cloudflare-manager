@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'json_file_store.dart';
 
 class TunnelInfo {
   final int pid;
@@ -298,26 +299,23 @@ class CloudflaredService {
     final file = _appTunnelMapFile();
     if (file == null) return;
     try {
-      final content = await file.exists() ? await file.readAsString() : '{}';
-      final data = json.decode(content);
-      final map = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
-      final existing = map[tunnelId];
-      final String? existingNotes = existing is Map ? existing['notes'] as String? : null;
-      final String? existingTags = existing is Map ? existing['tags'] as String? : null;
-      final String? existingHostname = existing is Map ? existing['hostname'] as String? : null;
-      final String? existingProtocol = existing is Map ? existing['protocol'] as String? : null;
-      final existingServiceEnabled = existing is Map ? existing['serviceEnabled'] : null;
-      map[tunnelId] = {
-        'port': localPort,
-        if (protocol != null) 'protocol': protocol else if (existingProtocol != null) 'protocol': existingProtocol,
-        if (hostname != null) 'hostname': hostname else if (existingHostname != null) 'hostname': existingHostname,
-        if (existingNotes != null) 'notes': existingNotes,
-        if (existingTags != null) 'tags': existingTags,
-        if (serviceEnabled != null) 'serviceEnabled': serviceEnabled
-        else if (existingServiceEnabled != null) 'serviceEnabled': existingServiceEnabled,
-      };
-      await file.parent.create(recursive: true);
-      await file.writeAsString(json.encode(map));
+      await JsonFileStore.updateMap(file, (map) {
+        final existing = map[tunnelId];
+        final String? existingNotes = existing is Map ? existing['notes'] as String? : null;
+        final String? existingTags = existing is Map ? existing['tags'] as String? : null;
+        final String? existingHostname = existing is Map ? existing['hostname'] as String? : null;
+        final String? existingProtocol = existing is Map ? existing['protocol'] as String? : null;
+        final existingServiceEnabled = existing is Map ? existing['serviceEnabled'] : null;
+        map[tunnelId] = {
+          'port': localPort,
+          if (protocol != null) 'protocol': protocol else if (existingProtocol != null) 'protocol': existingProtocol,
+          if (hostname != null) 'hostname': hostname else if (existingHostname != null) 'hostname': existingHostname,
+          if (existingNotes != null) 'notes': existingNotes,
+          if (existingTags != null) 'tags': existingTags,
+          if (serviceEnabled != null) 'serviceEnabled': serviceEnabled
+          else if (existingServiceEnabled != null) 'serviceEnabled': existingServiceEnabled,
+        };
+      });
     } catch (e) {
       print('Error persisting tunnel map: $e');
     }
@@ -327,18 +325,15 @@ class CloudflaredService {
     final file = _appTunnelMapFile();
     if (file == null) return;
     try {
-      final content = await file.exists() ? await file.readAsString() : '{}';
-      final data = json.decode(content);
-      final map = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
-      final existing = map[tunnelId];
-      map[tunnelId] = {
-        if (existing is Map) ...existing,
-        'port': existing is Map && existing['port'] is num ? existing['port'] : (existing is num ? existing : 0),
-        if (notes != null) 'notes': notes,
-        if (tags != null) 'tags': tags,
-      };
-      await file.parent.create(recursive: true);
-      await file.writeAsString(json.encode(map));
+      await JsonFileStore.updateMap(file, (map) {
+        final existing = map[tunnelId];
+        map[tunnelId] = {
+          if (existing is Map) ...existing,
+          'port': existing is Map && existing['port'] is num ? existing['port'] : (existing is num ? existing : 0),
+          if (notes != null) 'notes': notes,
+          if (tags != null) 'tags': tags,
+        };
+      });
     } catch (e) {
       print('Error saving tunnel notes: $e');
     }
@@ -425,18 +420,15 @@ class CloudflaredService {
     final file = _appTunnelMapFile();
     if (file == null) return;
     try {
-      final content = await file.exists() ? await file.readAsString() : '{}';
-      final data = json.decode(content);
-      final map = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
-      final existing = map[tunnelId];
-      map[tunnelId] = {
-        if (existing is Map) ...existing,
-        if (port != null && port > 0) 'port': port,
-        if (hostname != null && hostname.isNotEmpty) 'hostname': hostname,
-        'serviceEnabled': enabled,
-      };
-      await file.parent.create(recursive: true);
-      await file.writeAsString(json.encode(map));
+      await JsonFileStore.updateMap(file, (map) {
+        final existing = map[tunnelId];
+        map[tunnelId] = {
+          if (existing is Map) ...existing,
+          if (port != null && port > 0) 'port': port,
+          if (hostname != null && hostname.isNotEmpty) 'hostname': hostname,
+          'serviceEnabled': enabled,
+        };
+      });
     } catch (e) {
       print('Error saving service enabled: $e');
     }
@@ -459,16 +451,10 @@ class CloudflaredService {
     final file = _appTunnelMapFile();
     if (file == null) return;
     try {
-      final content = await file.exists() ? await file.readAsString() : '{}';
-      final data = json.decode(content);
-      if (data is Map) {
-        final map = Map<String, dynamic>.from(data);
-        if (map.remove(tunnelId) != null) {
-          await file.writeAsString(json.encode(map));
-        }
-      }
-    } catch (e) {
-    }
+      await JsonFileStore.updateMap(file, (map) {
+        map.remove(tunnelId);
+      });
+    } catch (_) {}
   }
 
   static File? _inspectorConfigFile() {
