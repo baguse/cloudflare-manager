@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
@@ -123,3 +124,9 @@ String? decryptData(String data, String password) {
   for (int i = 0; i < cipher.length; i++) plain[i] = cipher[i] ^ ks[i];
   try { final t = utf8.decode(plain, allowMalformed: true); json.decode(t); return t; } catch (_) { return null; }
 }
+
+Future<String> encryptDataAsync(String plain, String password) =>
+    Isolate.run(() => encryptData(plain, password));
+
+Future<String?> decryptDataAsync(String data, String password) =>
+    Isolate.run(() => decryptData(data, password));

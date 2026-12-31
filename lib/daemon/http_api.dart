@@ -839,7 +839,7 @@ class HttpApiServer {
     }
     String content = const JsonEncoder.withIndent('  ').convert(backup);
     if (password != null && password.isNotEmpty) {
-      content = encryptData(content, password);
+      content = await encryptDataAsync(content, password);
     }
     // Also save to auto-backups directory
     final dstDir = Directory('$home/.cloudflared/backups');
@@ -863,7 +863,7 @@ class HttpApiServer {
       _jsonResponse(request.response, 400, {'ok': false, 'error': 'data and password required'});
       return;
     }
-    final decrypted = decryptData(data, password);
+    final decrypted = await decryptDataAsync(data, password);
     if (decrypted == null) {
       _jsonResponse(request.response, 400, {'ok': false, 'error': 'Wrong password or corrupt data'});
       return;

@@ -158,7 +158,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
       var content = const JsonEncoder.withIndent('  ').convert(backup);
       if (_usePassword) {
-        content = encryptData(content, _passwordController.text.trim());
+        content = await encryptDataAsync(content, _passwordController.text.trim());
       }
 
       final defaultName = 'cloudflare-manager-backup${_usePassword ? '-encrypted' : ''}-${DateTime.now().toIso8601String().split('T').first}.json';
@@ -205,7 +205,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         _showSnack('Password required for encrypted backup', Colors.redAccent);
         return;
       }
-      final decrypted = decryptData(rawData, pw);
+      final decrypted = await decryptDataAsync(rawData, pw);
       if (decrypted == null) {
         _showSnack('Wrong password or corrupt file', Colors.redAccent);
         return;
