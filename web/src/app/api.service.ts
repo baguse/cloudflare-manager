@@ -14,6 +14,8 @@ export class ApiService {
   private _ws: WebSocket | null = null;
   private _wsRetries = 0;
   private _wsMaxRetries = 10;
+  private _wsReconnectTimer: any = null;
+  private _wsManualClose = false;
   private _eventSeq = signal(0);
   readonly eventCount = this._eventSeq.asReadonly();
   readonly cloudflared = signal<CloudflaredInfo | null>(null);
@@ -34,6 +36,11 @@ export class ApiService {
   clearKey() { this._key.set(''); }
 
   disconnect() {
+    this._wsManualClose = true;
+    if (this._wsReconnectTimer) {
+      clearTimeout(this._wsReconnectTimer);
+      this._wsReconnectTimer = null;
+    }
     this._ws?.close(); this._ws = null;
     this._url.set(''); this._key.set('');
     this.cloudflared.set(null);
@@ -104,19 +111,25 @@ export class ApiService {
 
   private _startWs() {
     if (!this._key()) return;
+    this._wsManualClose = false;
+    if (this._wsReconnectTimer) {
+      clearTimeout(this._wsReconnectTimer);
+      this._wsReconnectTimer = null;
+    }
     this._ws?.close();
     const base = (this._url() || this._baseUrl).replace(/^http/, 'ws').replace(/\/$/, '');
     try {
-      this._ws = new WebSocket(base + '/api/ws?token=' + encodeURIComponent(this._key()));
+      this._ws = new WebSocket(base + '/api/ws', ['bearer', this._key()]);
       this._ws.onopen = () => { console.log('[ws] connected'); this._wsRetries = 0; };
       this._ws.onmessage = (e) => {
         try { JSON.parse(e.data); this._eventSeq.set(this._eventSeq() + 1); } catch {}
       };
       this._ws.onclose = (e) => {
+        if (this._wsManualClose || !this._key()) return;
         if (this._wsRetries >= this._wsMaxRetries) return;
         this._wsRetries++;
         const delay = Math.min(1000 * Math.pow(2, this._wsRetries), 30000);
-        setTimeout(() => this._startWs(), delay);
+        this._wsReconnectTimer = setTimeout(() => this._startWs(), delay);
       };
       this._ws.onerror = () => this._ws?.close();
     } catch(e) { console.log('[ws] error', e); }

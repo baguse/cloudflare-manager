@@ -97,12 +97,25 @@ class HttpApiServer {
   Future<void> _handleWebSocket(HttpRequest request) async {
     final auth = request.headers.value('Authorization');
     final token = request.uri.queryParameters['token'];
-    final key = auth?.startsWith('Bearer ') == true ? auth!.substring(7) : token;
+    final protoHeader = request.headers.value('Sec-WebSocket-Protocol');
+    String? protoToken;
+    if (protoHeader != null) {
+      final parts = protoHeader.split(',').map((s) => s.trim()).toList();
+      if (parts.length >= 2 && parts[0] == 'bearer') {
+        protoToken = parts[1];
+      }
+    }
+    final key = auth?.startsWith('Bearer ') == true
+        ? auth!.substring(7)
+        : (protoToken ?? token);
     if (key == null || !_verifyApiKey(key)) {
       _jsonResponse(request.response, 401, {'error': 'Unauthorized'});
       return;
     }
-    final ws = await WebSocketTransformer.upgrade(request);
+    final ws = await WebSocketTransformer.upgrade(
+      request,
+      protocolSelector: protoToken != null ? (protocols) => 'bearer' : null,
+    );
     _wsClients.add(ws);
     ws.listen(
       (_) {},
