@@ -87,10 +87,14 @@ class HttpApiServer {
   }
 
   void broadcastEvent(DaemonEvent event) {
-    final json = jsonEncode(event.toJson());
+    broadcastJson(event.toJson());
+  }
+
+  void broadcastJson(Map<String, dynamic> payload) {
+    final encoded = jsonEncode(payload);
     final dead = <WebSocket>[];
     for (final ws in List<WebSocket>.from(_wsClients)) {
-      try { ws.add(json); } catch (_) { dead.add(ws); }
+      try { ws.add(encoded); } catch (_) { dead.add(ws); }
     }
     _wsClients.removeWhere((w) => dead.contains(w));
   }

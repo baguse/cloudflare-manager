@@ -13,6 +13,7 @@ class TunnelRunner {
   final String hostname;
   final int port;
   final void Function(DaemonEvent event) onEvent;
+  final void Function(String tunnelId, String line)? onLog;
   final int maxRestarts;
 
   Process? _process;
@@ -34,6 +35,7 @@ class TunnelRunner {
     required this.hostname,
     required this.port,
     required this.onEvent,
+    this.onLog,
     this.maxRestarts = 10,
   });
 
@@ -199,6 +201,7 @@ class TunnelRunner {
     for (final line in lines) {
       _logs.add(line);
       if (_logs.length > 500) _logs.removeAt(0);
+      onLog?.call(tunnelId, line);
     }
   }
 

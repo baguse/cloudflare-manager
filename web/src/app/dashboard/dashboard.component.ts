@@ -311,7 +311,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   showPorts = false;
   showBind = false; bind = {subdomain:'',zoneId:'',port:0,protocol:'http',serviceEnabled:false};
   bindPort = 0; bindProtocol = 'http'; bindTunnelId = '';
-  logsModal = signal(false); logLines = signal<string[]>([]);
+  logsModal = signal(false); logLines = signal<string[]>([]); activeLogTunnelId = '';
   actingTunnelId = signal('');
   editingNotes: string|null = null; notesText = ''; selectedTags: string[] = []; customTag = '';
   editingService: Tunnel|null = null; serviceModalEnabled = false; serviceModalPort = 0;
@@ -327,7 +327,17 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.refreshTunnels();
   });
 
-  ngOnInit() { this.refreshAll(); this.destroyRef.onDestroy(() => this._init.destroy()); }
+  private _logEffect = effect(() => {
+    const entry = this.api.lastLog();
+    if (entry && this.logsModal() && entry.tunnelId === this.activeLogTunnelId) {
+      this.logLines.update(lines => {
+        const next = [...lines, entry.line];
+        return next.length > 500 ? next.slice(next.length - 500) : next;
+      });
+    }
+  });
+
+  ngOnInit() { this.refreshAll(); this.destroyRef.onDestroy(() => { this._init.destroy(); this._logEffect.destroy(); }); }
   ngOnDestroy() {}
 
   async refreshAll() { this.loading.set(true); this.error.set(''); try { await this.refreshTunnels(); await this._loadZones(); await this.loadPorts(); await this.api.checkCloudflared(); } catch {} finally { this.loading.set(false); } }
@@ -496,7 +506,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     if(this.actingTunnelId())return; this.actingTunnelId.set(tunnelId); this.loading.set(true); try { await this.api.call('/api/tunnels/'+tunnelId+'/bind','POST',{port:this.bindPort||undefined,protocol:this.bindProtocol||'http'}); this.toast.show('Tunnel bound'); this.bindTunnelId=''; this.refreshTunnels(); } catch(e:any) { this.toast.show('Bind failed: '+(e.error||e.message),true); } finally { this.loading.set(false); this.actingTunnelId.set(''); }}
   async unbind(id:string) { if(this.actingTunnelId())return; if(!await this.confirmSvc.confirm('Unbind?'))return; this.actingTunnelId.set(id); try{await this.api.call('/api/tunnels/'+id,'DELETE');this.toast.show('Unbound');this.refreshTunnels();}catch{this.toast.show('Error',true);}finally{this.actingTunnelId.set('');}}
   async deleteTunnel(id:string) { if(this.actingTunnelId())return; if(!await this.confirmSvc.confirm('Delete from Cloudflare?'))return; this.actingTunnelId.set(id); try{await this.api.call('/api/tunnels/'+id+'/delete','POST');this.toast.show('Deleted');this.refreshTunnels();}catch{this.toast.show('Error',true);}finally{this.actingTunnelId.set('');}}
-  async showLogs(id:string) { this.logsModal.set(true); this.logLines.set([]); this.actingTunnelId.set(id); try{const r=await this.api.call('/api/logs/'+id+'?limit=100');this.logLines.set(r.logs||[]);}catch{this.logLines.set(['Error']);}finally{this.actingTunnelId.set('');}}
+  async showLogs(id:string) { this.activeLogTunnelId = id; this.logsModal.set(true); this.logLines.set([]); this.actingTunnelId.set(id); try{const r=await this.api.call('/api/logs/'+id+'?limit=100');this.logLines.set(r.logs||[]);}catch{this.logLines.set(['Error']);}finally{this.actingTunnelId.set('');}}
   async copyUrl(url:string) { try{await navigator.clipboard.writeText(url);this.toast.show('Copied!');}catch{this.toast.show('Copy failed',true);}}
   async showQr(url:string) { this.modals.kind.set('qr'); this.modals.qrData.set(url); try { this.modals.qrDataUrl.set(await QRCode.toDataURL(url,{width:240,margin:2,color:{dark:'#0F172A',light:'#ffffff'}})); } catch { this.modals.qrDataUrl.set(''); } }
   async toggleService(tunnelId:string,hostname:string) { if(this.actingTunnelId())return; this.actingTunnelId.set(tunnelId); this.loading.set(true); try { const t = this.tunnels().find(x=>x.tunnelId===tunnelId); const v = !(t?.serviceEnabled); await this.api.call('/api/tunnels/'+tunnelId+'/service','PUT',{enabled:v}); this.toast.show(v?'Auto-start enabled for '+hostname:'Auto-start disabled'); this.refreshTunnels(); } catch { this.toast.show('Error',true); } finally { this.loading.set(false); this.actingTunnelId.set(''); }}

@@ -176,6 +176,7 @@ class CloudflareDaemon {
         hostname: hostname,
         port: port,
         onEvent: _emit,
+        onLog: _broadcastTunnelLog,
         maxRestarts: _maxStartRetries,
       );
       _runners[tunnelId] = runner;
@@ -503,6 +504,10 @@ class CloudflareDaemon {
     } catch (_) {
       _ipcClients.remove(client);
     }
+  }
+
+  void _broadcastTunnelLog(String tunnelId, String line) {
+    _apiServer?.broadcastJson({'type': 'tunnel.log', 'tunnelId': tunnelId, 'line': line});
   }
 
   void _emit(DaemonEvent event) {

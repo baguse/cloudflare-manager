@@ -18,6 +18,7 @@ export class ApiService {
   private _wsManualClose = false;
   private _eventSeq = signal(0);
   readonly eventCount = this._eventSeq.asReadonly();
+  readonly lastLog = signal<{tunnelId: string; line: string} | null>(null);
   readonly cloudflared = signal<CloudflaredInfo | null>(null);
   readonly daemonRunning = signal<boolean>(true);
 
@@ -122,7 +123,14 @@ export class ApiService {
       this._ws = new WebSocket(base + '/api/ws', ['bearer', this._key()]);
       this._ws.onopen = () => { console.log('[ws] connected'); this._wsRetries = 0; };
       this._ws.onmessage = (e) => {
-        try { JSON.parse(e.data); this._eventSeq.set(this._eventSeq() + 1); } catch {}
+        try {
+          const msg = JSON.parse(e.data);
+          if (msg && msg.type === 'tunnel.log' && msg.tunnelId && msg.line) {
+            this.lastLog.set({ tunnelId: msg.tunnelId, line: msg.line });
+          } else {
+            this._eventSeq.set(this._eventSeq() + 1);
+          }
+        } catch {}
       };
       this._ws.onclose = (e) => {
         if (this._wsManualClose || !this._key()) return;
