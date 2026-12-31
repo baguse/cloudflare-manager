@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'ipc_client.dart';
 import 'events.dart';
 import '../protocol_utils.dart';
+import '../port_scanner.dart';
 import '../cloudflare_service.dart';
 import '../webhook_service.dart';
 import '../webhook_config.dart';
@@ -237,6 +238,13 @@ class HttpApiServer {
       switch ('$method $routePath') {
         case 'GET /status':
           await _handleStatus(request.response);
+          break;
+        case 'GET /ports':
+          final ports = await PortScanner.getOpenPorts();
+          _jsonResponse(request.response, 200, {
+            'ok': true,
+            'ports': ports.map((p) => {'port': p.port, 'processName': p.processName, 'pid': p.pid}).toList(),
+          });
           break;
         case 'GET /cloudflared':
           final refresh = request.uri.queryParameters['refresh'] == 'true';

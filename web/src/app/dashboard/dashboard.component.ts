@@ -29,7 +29,23 @@ interface DnsZone { id: string; name: string; }
         <button class="btn btn-ghost btn-xs" (click)="recheckCloudflared()"><span class="material-icons" style="font-size:14px">refresh</span> Re-check</button>
       </div>
     }
-    <div class="page-header"><h1>Dashboard</h1><div class="actions"><button class="btn btn-ghost btn-sm" (click)="refreshAll()"><span class="material-icons" style="font-size:16px">refresh</span></button><button class="btn btn-primary btn-sm" (click)="showBind=true">+ Quick Bind</button></div></div>
+    <div class="page-header"><h1>Dashboard</h1><div class="actions"><button class="btn btn-ghost btn-sm" (click)="togglePortsBar()" title="Scan local listening ports"><span class="material-icons" style="font-size:16px">sensors</span> Ports ({{localPorts().length}})</button><button class="btn btn-ghost btn-sm" (click)="refreshAll()"><span class="material-icons" style="font-size:16px">refresh</span></button><button class="btn btn-primary btn-sm" (click)="showBind=true">+ Quick Bind</button></div></div>
+    @if (showPorts && localPorts().length > 0) {
+      <div class="card" style="margin-bottom:12px">
+        <div style="font-size:12px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between">
+          <span>Detected Local Services (click to bind)</span>
+          <button class="btn btn-ghost btn-xs" (click)="loadPorts()">Rescan</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          @for (p of localPorts(); track p.port) {
+            <button class="btn btn-ghost btn-xs" (click)="bindLocalPort(p.port, p.processName)" style="display:inline-flex;align-items:center;gap:4px">
+              <span class="mono" style="color:var(--accent)">:{{p.port}}</span>
+              <span class="muted">{{p.processName}}</span>
+            </button>
+          }
+        </div>
+      </div>
+    }
     @if (showBind) {
       <div class="card bind-row">
         <select class="input" [(ngModel)]="bind.protocol" style="width:105px;font-weight:600">
@@ -291,6 +307,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
   crashedCount = computed(() => this.tunnels().filter(t=>t.state==='crashed').length);
   stoppedCount = computed(() => this.tunnels().filter(t=>t.state==='stopped'||t.state==='inactive').length);
   zones = signal<DnsZone[]>([]);
+  localPorts = signal<{port:number;processName:string;pid?:number}[]>([]);
+  showPorts = false;
   showBind = false; bind = {subdomain:'',zoneId:'',port:0,protocol:'http',serviceEnabled:false};
   bindPort = 0; bindProtocol = 'http'; bindTunnelId = '';
   logsModal = signal(false); logLines = signal<string[]>([]);
@@ -312,7 +330,17 @@ export class DashboardComponent implements OnInit, OnDestroy {
   ngOnInit() { this.refreshAll(); this.destroyRef.onDestroy(() => this._init.destroy()); }
   ngOnDestroy() {}
 
-  async refreshAll() { this.loading.set(true); this.error.set(''); try { await this.refreshTunnels(); await this._loadZones(); await this.api.checkCloudflared(); } catch {} finally { this.loading.set(false); } }
+  async refreshAll() { this.loading.set(true); this.error.set(''); try { await this.refreshTunnels(); await this._loadZones(); await this.loadPorts(); await this.api.checkCloudflared(); } catch {} finally { this.loading.set(false); } }
+  async loadPorts() { try { const r = await this.api.call('/api/ports'); this.localPorts.set(r.ports||[]); } catch {} }
+  togglePortsBar() { this.showPorts = !this.showPorts; if (this.showPorts && this.localPorts().length === 0) this.loadPorts(); }
+  bindLocalPort(port: number, processName?: string) {
+    this.showBind = true;
+    this.bind.port = port;
+    this.onPortChange(port);
+    if (!this.bind.subdomain && processName) {
+      this.bind.subdomain = processName.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+    }
+  }
   async refreshTunnels() { try { const r = await this.api.call('/api/tunnels/all'); this.tunnels.set(r.tunnels||[]); if (r.currentMachine) this.currentMachine.set(r.currentMachine); } catch(e:any) { this.error.set(e.error||'Connection failed'); this.tunnels.set([]); }}
   async _loadZones() { try { const r = await this.api.call('/api/zones'); this.zones.set(r.zones||[]); } catch {} }
 
