@@ -13,6 +13,19 @@ class CloudflareService {
   static const String tokenKey = 'cf_api_token';
   static const String accountIdKey = 'cf_account_id';
   static const String baseUrl = 'https://api.cloudflare.com/client/v4';
+  static const Duration _cacheTtl = Duration(seconds: 15);
+
+  static List<Map<String, dynamic>>? _zonesCache;
+  static DateTime? _zonesCachedAt;
+  static List<Map<String, dynamic>>? _tunnelsCache;
+  static DateTime? _tunnelsCachedAt;
+
+  static void invalidateCache() {
+    _zonesCache = null;
+    _zonesCachedAt = null;
+    _tunnelsCache = null;
+    _tunnelsCachedAt = null;
+  }
 
   static Future<Map<String, String>> _getHeaders() async {
     final token = await AppStorage.instance.read(key: tokenKey);
@@ -50,7 +63,13 @@ class CloudflareService {
   }
 
   // Fetch all zones (domains) associated with the account
-  static Future<List<Map<String, dynamic>>> getZones() async {
+  static Future<List<Map<String, dynamic>>> getZones({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _zonesCache != null &&
+        _zonesCachedAt != null &&
+        DateTime.now().difference(_zonesCachedAt!) < _cacheTtl) {
+      return List<Map<String, dynamic>>.from(_zonesCache!);
+    }
     try {
       final headers = await _getHeaders();
       final response = await http.get(
@@ -60,7 +79,10 @@ class CloudflareService {
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         if (data['success'] == true) {
-          return List<Map<String, dynamic>>.from(data['result']);
+          final zones = List<Map<String, dynamic>>.from(data['result']);
+          _zonesCache = zones;
+          _zonesCachedAt = DateTime.now();
+          return List<Map<String, dynamic>>.from(zones);
         }
       }
     } catch (e) {
@@ -213,7 +235,13 @@ class CloudflareService {
   }
 
   // List all tunnels for the account
-  static Future<List<Map<String, dynamic>>> listTunnels() async {
+  static Future<List<Map<String, dynamic>>> listTunnels({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _tunnelsCache != null &&
+        _tunnelsCachedAt != null &&
+        DateTime.now().difference(_tunnelsCachedAt!) < _cacheTtl) {
+      return List<Map<String, dynamic>>.from(_tunnelsCache!);
+    }
     try {
       final accountId = await AppStorage.instance.read(key: accountIdKey);
       final headers = await _getHeaders();
@@ -225,7 +253,10 @@ class CloudflareService {
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         if (data['success'] == true) {
-          return List<Map<String, dynamic>>.from(data['result']);
+          final tunnels = List<Map<String, dynamic>>.from(data['result']);
+          _tunnelsCache = tunnels;
+          _tunnelsCachedAt = DateTime.now();
+          return List<Map<String, dynamic>>.from(tunnels);
         }
       }
     } catch (e) {
@@ -381,6 +412,7 @@ class CloudflareService {
       final data = json.decode(response.body);
       if (response.statusCode == 200 || response.statusCode == 201) {
         if (data['success'] == true) {
+          invalidateCache();
           final tunnelId = data['result']['id'];
           final tokenData = {
             "a": accountId,
@@ -504,6 +536,7 @@ class CloudflareService {
       final data = json.decode(response.body);
       if (response.statusCode == 200) {
         if (data['success'] == true) {
+          invalidateCache();
           return {'ok': true};
         }
       }
