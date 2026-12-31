@@ -590,6 +590,42 @@ class CloudflareService {
     return anyDeleted;
   }
 
+  // Configure Tunnel Remote Ingress with multiple rules (auto-appends 404 catch-all if missing)
+  static Future<Map<String, dynamic>> configureTunnelIngressResult(
+    String tunnelId,
+    List<Map<String, dynamic>> rules,
+  ) async {
+    try {
+      final accountId = await AppStorage.instance.read(key: accountIdKey);
+      final headers = await _getHeaders();
+      final ingress = rules.map((r) => Map<String, dynamic>.from(r)).toList();
+      final hasCatchAll = ingress.any((r) =>
+          (r['hostname'] == null || r['hostname'].toString().isEmpty) &&
+          r['service'] != null);
+      if (!hasCatchAll) {
+        ingress.add({'service': 'http_status:404'});
+      }
+
+      final response = await http.put(
+        Uri.parse('$baseUrl/accounts/$accountId/cfd_tunnel/$tunnelId/configurations'),
+        headers: headers,
+        body: json.encode({'config': {'ingress': ingress}}),
+      );
+
+      final data = json.decode(response.body);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        if (data['success'] == true) {
+          invalidateCache();
+          return {'ok': true};
+        }
+      }
+      return {'ok': false, 'error': _extractErrorMessage(data, statusCode: response.statusCode)};
+    } catch (e) {
+      print('Error configuring tunnel ingress: $e');
+      return {'ok': false, 'error': 'Error configuring tunnel: $e'};
+    }
+  }
+
   // Configure Tunnel Remote Ingress
   static Future<Map<String, dynamic>> configureTunnelResult(
     String tunnelId,
@@ -597,42 +633,15 @@ class CloudflareService {
     int localPort, {
     String protocol = 'http',
   }) async {
-    try {
-      final accountId = await AppStorage.instance.read(key: accountIdKey);
-      final headers = await _getHeaders();
-      
-      final proto = protocol.toLowerCase().trim().replaceAll('://', '');
-      final serviceUrl = '$proto://localhost:$localPort';
-      final response = await http.put(
-        Uri.parse('$baseUrl/accounts/$accountId/cfd_tunnel/$tunnelId/configurations'),
-        headers: headers,
-        body: json.encode({
-          'config': {
-            'ingress': [
-              {
-                'hostname': hostname,
-                'service': serviceUrl,
-                if (proto == 'https') 'originRequest': {'noTLSVerify': true},
-              },
-              {
-                'service': 'http_status:404'
-              }
-            ]
-          }
-        }),
-      );
-      
-      final data = json.decode(response.body);
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        if (data['success'] == true) {
-          return {'ok': true};
-        }
-      }
-      return {'ok': false, 'error': _extractErrorMessage(data, statusCode: response.statusCode)};
-    } catch (e) {
-      print('Error configuring tunnel: $e');
-      return {'ok': false, 'error': 'Error configuring tunnel: $e'};
-    }
+    final proto = protocol.toLowerCase().trim().replaceAll('://', '');
+    final serviceUrl = '$proto://localhost:$localPort';
+    return configureTunnelIngressResult(tunnelId, [
+      {
+        'hostname': hostname,
+        'service': serviceUrl,
+        if (proto == 'https') 'originRequest': {'noTLSVerify': true},
+      },
+    ]);
   }
 
   static Future<bool> configureTunnel(String tunnelId, String hostname, int localPort, {String protocol = 'http'}) async {

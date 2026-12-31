@@ -264,6 +264,12 @@ class HttpApiServer {
         case _ when routePath.startsWith('/tunnels/') && method == 'DELETE':
           await _handleUnbindTunnel(segments[1], request.response);
           break;
+        case _ when routePath.startsWith('/tunnels/') && routePath.endsWith('/ingress') && method == 'GET':
+          await _handleGetIngress(segments[1], request.response);
+          break;
+        case _ when routePath.startsWith('/tunnels/') && routePath.endsWith('/ingress') && method == 'PUT':
+          await _handleUpdateIngress(segments[1], request);
+          break;
         case _ when routePath.startsWith('/tunnels/') && routePath.endsWith('/notes') && method == 'PUT':
           await _handleSaveTunnelNotes(segments[1], request);
           break;
@@ -559,6 +565,29 @@ class HttpApiServer {
   Future<void> _handleListTunnels(HttpResponse response) async {
     final result = await _ipc('tunnel_list');
     _jsonResponse(response, result['ok'] == true ? 200 : 500, result);
+  }
+
+  Future<void> _handleGetIngress(String tunnelId, HttpResponse response) async {
+    final cfg = await CloudflareService.getTunnelConfig(tunnelId);
+    if (cfg == null) {
+      _jsonResponse(response, 404, {'ok': false, 'error': 'Tunnel configuration not found'});
+      return;
+    }
+    final ingress = (cfg['config']?['ingress'] as List?) ?? [];
+    _jsonResponse(response, 200, {'ok': true, 'ingress': ingress});
+  }
+
+  Future<void> _handleUpdateIngress(String tunnelId, HttpRequest request) async {
+    final body = await _parseBody(request);
+    if (body == null) return;
+    final rawRules = body['ingress'] as List?;
+    if (rawRules == null || rawRules.isEmpty) {
+      _jsonResponse(request.response, 400, {'ok': false, 'error': 'ingress array required'});
+      return;
+    }
+    final rules = rawRules.whereType<Map>().map((r) => Map<String, dynamic>.from(r)).toList();
+    final res = await CloudflareService.configureTunnelIngressResult(tunnelId, rules);
+    _jsonResponse(request.response, res['ok'] == true ? 200 : 500, res);
   }
 
   Future<void> _handleBindExisting(String tunnelId, HttpRequest request) async {
