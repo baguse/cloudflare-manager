@@ -14,6 +14,7 @@ import '../cloudflared_service.dart';
 import '../tunnel_operations.dart';
 import '../auto_backup.dart';
 import '../app_storage.dart';
+import '../json_file_store.dart';
 import '../machine_identity.dart';
 
 class HttpApiServer {
@@ -30,6 +31,17 @@ class HttpApiServer {
 
   static String hashKey(String key) {
     return sha256.convert(utf8.encode(key)).toString();
+  }
+
+  bool _verifyApiKey(String key) {
+    final a = utf8.encode(hashKey(key));
+    final b = utf8.encode(_hash);
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
   }
 
   HttpApiServer({this.port = 9845, required String apiKey, this.onGetStatusDirect, this.onIpcCall, this.onDaemonEvent})
@@ -86,7 +98,7 @@ class HttpApiServer {
     final auth = request.headers.value('Authorization');
     final token = request.uri.queryParameters['token'];
     final key = auth?.startsWith('Bearer ') == true ? auth!.substring(7) : token;
-    if (key == null || hashKey(key) != _hash) {
+    if (key == null || !_verifyApiKey(key)) {
       _jsonResponse(request.response, 401, {'error': 'Unauthorized'});
       return;
     }
@@ -362,7 +374,7 @@ class HttpApiServer {
     final auth = request.headers.value('Authorization');
     if (auth == null) return false;
     final key = auth.startsWith('Bearer ') ? auth.substring(7) : auth;
-    return hashKey(key) == _hash;
+    return _verifyApiKey(key);
   }
 
   /// Parse JSON body, returning null + 400 response on failure.
@@ -881,8 +893,7 @@ class HttpApiServer {
       final content = data[entry.value];
       if (content == null) continue;
       final file = File('$home/.cloudflared/${entry.key}');
-      await file.parent.create(recursive: true);
-      await file.writeAsString(json.encode(content));
+      await JsonFileStore.writeAtomic(file, content, restrictPermissions: true);
       restored++;
     }
     if (sections.contains('tunnel_credentials') && data.containsKey('credentials')) {
@@ -896,7 +907,7 @@ class HttpApiServer {
             _jsonResponse(request.response, 400, {'ok': false, 'error': 'invalid credential filename: $name'});
             return;
           }
-          await File('${credsDir.path}/$name').writeAsString(json.encode(entry.value));
+          await JsonFileStore.writeAtomic(File('${credsDir.path}/$name'), entry.value, restrictPermissions: true);
         }
         restored++;
       }
