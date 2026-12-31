@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'ipc_client.dart';
-import 'cf_api_client.dart';
 import 'events.dart';
+import '../protocol_utils.dart';
 import '../cloudflare_service.dart';
 import '../webhook_service.dart';
 import '../webhook_config.dart';
@@ -460,9 +460,7 @@ class HttpApiServer {
       final cfName = (cfInfo?['name'] as String?) ?? (d['name'] as String?) ?? '';
       final parsedMachine = MachineIdentity.parseFromTunnelName(cfName);
       final serviceStr = cfg['service'] ?? d['service'] ?? '';
-      final proto = serviceStr.contains('://')
-          ? serviceStr.substring(0, serviceStr.indexOf('://')).toLowerCase()
-          : ((d['port'] == 22 || d['port'] == 2222) ? 'ssh' : 'http');
+      final proto = inferProtocol(service: serviceStr, port: d['port'] as int?);
       all.add({
         ...d,
         if (cfName.isNotEmpty) 'name': cfName,
@@ -483,9 +481,7 @@ class HttpApiServer {
       final cfName = t['name'] as String? ?? '';
       final parsedMachine = MachineIdentity.parseFromTunnelName(cfName);
       final serviceStr = cfg['service'] ?? '';
-      final proto = serviceStr.contains('://')
-          ? serviceStr.substring(0, serviceStr.indexOf('://')).toLowerCase()
-          : 'http';
+      final proto = inferProtocol(service: serviceStr);
       final localProc = localByTunnelId[id];
       final connections = t['connections'] as List? ?? [];
       final cfStatus = t['status'] as String? ?? 'inactive';

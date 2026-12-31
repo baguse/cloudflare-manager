@@ -218,7 +218,6 @@ class WebhookService {
     final maxRetries = webhook.maxRetries;
     
     for (int attempt = 0; attempt <= maxRetries; attempt++) {
-      final attemptStart = DateTime.now();
       try {
         switch (webhook.type) {
           case WebhookType.http:

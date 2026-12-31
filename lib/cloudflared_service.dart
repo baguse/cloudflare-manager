@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'json_file_store.dart';
+import 'protocol_utils.dart';
 
 class TunnelInfo {
   final int pid;
@@ -394,20 +395,7 @@ class CloudflaredService {
       if (n?.tags != null) t['tags'] = n!.tags;
       t['serviceEnabled'] = n?.serviceEnabled == true;
       final s = t['service'] as String?;
-      if (s != null && s.contains('://')) {
-        t['protocol'] = s.substring(0, s.indexOf('://')).toLowerCase();
-      } else {
-        final p = (t['port'] as int?) ?? 0;
-        if (p == 22 || p == 2222) {
-          t['protocol'] = 'ssh';
-        } else if (p == 443 || p == 8443) {
-          t['protocol'] = 'https';
-        } else if (p == 3389) {
-          t['protocol'] = 'rdp';
-        } else {
-          t['protocol'] = 'http';
-        }
-      }
+      t['protocol'] = inferProtocol(service: s, port: t['port'] as int?);
     }
   }
 
