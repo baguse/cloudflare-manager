@@ -1062,21 +1062,23 @@ class HttpApiServer {
     final export = <String, dynamic>{'generatedAt': DateTime.now().toIso8601String()};
 
     final tunnels = await CloudflareService.listTunnels();
-    final tunnelList = <Map<String, dynamic>>[];
-    for (final t in tunnels) {
-      final id = t['id'] as String? ?? '';
-      final cfg = await CloudflareService.getTunnelConfig(id);
-      final ingress = (cfg?['config']?['ingress'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-      tunnelList.add({'id': id, 'name': t['name'], 'status': t['status'] ?? 'unknown', 'connections': t['connections'] ?? [], 'ingress': ingress});
-    }
+    final tunnelList = await Future.wait(
+      tunnels.map((t) async {
+        final id = t['id'] as String? ?? '';
+        final cfg = await CloudflareService.getTunnelConfig(id);
+        final ingress = (cfg?['config']?['ingress'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
+        return {'id': id, 'name': t['name'], 'status': t['status'] ?? 'unknown', 'connections': t['connections'] ?? [], 'ingress': ingress};
+      }),
+    );
     export['tunnels'] = tunnelList;
 
     final zones = await CloudflareService.getZones();
-    final zoneList = <Map<String, dynamic>>[];
-    for (final z in zones) {
-      final records = await CloudflareService.listDnsRecords(z['id']);
-      zoneList.add({'id': z['id'], 'name': z['name'], 'records': records});
-    }
+    final zoneList = await Future.wait(
+      zones.map((z) async {
+        final records = await CloudflareService.listDnsRecords(z['id']);
+        return {'id': z['id'], 'name': z['name'], 'records': records};
+      }),
+    );
     export['dns'] = zoneList;
 
     String content;
