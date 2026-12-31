@@ -1140,6 +1140,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final String subdomain = (result['subdomain'] as String? ?? '').trim();
     final Map<String, dynamic> zone = result['zone'];
     final String protocol = result['protocol'] as String? ?? (port == 22 || port == 2222 ? 'ssh' : 'http');
+    final bool serviceEnabled = result['serviceEnabled'] == true;
     final bool isApex = subdomain.isEmpty || subdomain == '@';
     final String fullDomain = isApex ? zone['name'] : '$subdomain.${zone['name']}';
 
@@ -1193,6 +1194,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         zoneName: zone['name'],
         port: port,
         protocol: protocol,
+        serviceEnabled: serviceEnabled,
         overwrite: overwrite,
         ipc: _ipcDaemon,
       );
@@ -4762,6 +4764,7 @@ class _BindDomainDialogState extends State<BindDomainDialog> {
   List<Map<String, dynamic>> _zones = [];
   Map<String, dynamic>? _selectedZone;
   String _selectedProtocol = 'http';
+  bool _serviceEnabled = false;
   bool _isLoading = true;
 
   @override
@@ -4877,6 +4880,15 @@ class _BindDomainDialogState extends State<BindDomainDialog> {
                     }).toList(),
                     onChanged: (val) => setState(() => _selectedZone = val),
                   ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    activeColor: const Color(0xFFF6821F),
+                    title: const Text('Auto-start on boot', style: TextStyle(fontSize: 13)),
+                    value: _serviceEnabled,
+                    onChanged: (val) => setState(() => _serviceEnabled = val ?? false),
+                  ),
                 ]
               ],
             ),
@@ -4890,7 +4902,7 @@ class _BindDomainDialogState extends State<BindDomainDialog> {
             onPressed: () {
               final sub = _subdomainController.text.trim();
               if (_selectedZone == null) return;
-              Navigator.pop(context, {'subdomain': sub, 'zone': _selectedZone, 'protocol': _selectedProtocol});
+              Navigator.pop(context, {'subdomain': sub, 'zone': _selectedZone, 'protocol': _selectedProtocol, 'serviceEnabled': _serviceEnabled});
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFF6821F),
